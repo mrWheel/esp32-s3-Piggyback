@@ -164,48 +164,69 @@ static size_t count_utf8_characters(const char *text)
     return count;
 }
 
-static esp_err_t draw_text_with_style(int x, int y, size_t slots, const char *text,
-                                      uint16_t background, uint8_t font_scale,
-                                      uint16_t foreground)
+//-- bold renders every lit glyph pixel twice: once at its own column and
+//-- once one pixel to the right, so the strokes read a pixel heavier
+//-- (the extra pixel may take the inter-character gap column, which is
+//-- exactly what makes the face look bolder).
+static esp_err_t draw_text_with_style(int x, int y, size_t slots, const char* text,
+                                      uint16_t background, uint8_t font_scale, uint16_t foreground,
+                                      bool bold)
 {
-    if(!text||!slots||!font_scale)return ESP_ERR_INVALID_ARG;
-    int cw=6*font_scale,ch=8*font_scale; ESP_RETURN_ON_ERROR(draw_pixels(x,y,(int)slots*cw,ch,background),TAG,"text clear");
-    size_t byte_index = 0, glyph_index = 0;
-    while (text[byte_index] != '\0' && glyph_index < slots)
+  if (!text || !slots || !font_scale)
+    return ESP_ERR_INVALID_ARG;
+  int cw = 6 * font_scale, ch = 8 * font_scale;
+  ESP_RETURN_ON_ERROR(draw_pixels(x, y, (int)slots * cw, ch, background), TAG, "text clear");
+  size_t byte_index = 0, glyph_index = 0;
+  while (text[byte_index] != '\0' && glyph_index < slots)
+  {
+    unsigned char character = decode_next_character(text, &byte_index);
+    for (int row = 0; row < 7; row++)
     {
-        unsigned char character = decode_next_character(text, &byte_index);
-        for (int row = 0; row < 7; row++)
+      uint8_t bits = tft_ec11_font_row(character, row);
+      for (int col = 0; col < 5; col++)
+        if (bits & (1 << (4 - col)))
         {
-            uint8_t bits = tft_ec11_font_row(character, row);
-            for (int col = 0; col < 5; col++)
-                if (bits & (1 << (4 - col)))
-                    draw_pixels(x + (int)glyph_index * cw + col * font_scale, y + row * font_scale, font_scale, font_scale, foreground);
+          draw_pixels(x + (int)glyph_index * cw + col * font_scale, y + row * font_scale,
+                      font_scale, font_scale, foreground);
+          if (bold)
+            draw_pixels(x + (int)glyph_index * cw + col * font_scale + 1, y + row * font_scale,
+                        font_scale, font_scale, foreground);
         }
-        glyph_index++;
     }
-    return ESP_OK;
+    glyph_index++;
+  }
+  return ESP_OK;
 }
 
-esp_err_t tft_ec11_draw_text_simple(int x, int y, const char *text)
+esp_err_t tft_ec11_draw_text_simple(int x, int y, const char* text)
 {
-    if (!text) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    return draw_text_with_style(x, y, count_utf8_characters(text), text, s_bg, s_scale, s_fg);
+  if (!text)
+  {
+    return ESP_ERR_INVALID_ARG;
+  }
+  return draw_text_with_style(x, y, count_utf8_characters(text), text, s_bg, s_scale, s_fg, false);
 }
 
-esp_err_t tft_ec11_draw_text_styled(int x, int y, const char *text, uint16_t background,
+esp_err_t tft_ec11_draw_text_styled(int x, int y, const char* text, uint16_t background,
                                     uint8_t font_scale, uint16_t foreground)
 {
-    if (!text) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    return draw_text_with_style(x, y, count_utf8_characters(text), text, background, font_scale, foreground);
+  return tft_ec11_draw_text_styled_bold(x, y, text, background, font_scale, foreground, false);
 }
 
-esp_err_t tft_ec11_draw_text(int x, int y, size_t slots, const char *text)
+esp_err_t tft_ec11_draw_text_styled_bold(int x, int y, const char* text, uint16_t background,
+                                         uint8_t font_scale, uint16_t foreground, bool bold)
 {
-    return draw_text_with_style(x, y, slots, text, s_bg, s_scale, s_fg);
+  if (!text)
+  {
+    return ESP_ERR_INVALID_ARG;
+  }
+  return draw_text_with_style(x, y, count_utf8_characters(text), text, background, font_scale,
+                              foreground, bold);
+}
+
+esp_err_t tft_ec11_draw_text(int x, int y, size_t slots, const char* text)
+{
+  return draw_text_with_style(x, y, slots, text, s_bg, s_scale, s_fg, false);
 }
 
 //-- Cell metrics for the native font faces, indexed by tft_ec11_font_t.
@@ -238,59 +259,73 @@ static uint16_t font_face_row(tft_ec11_font_t font, unsigned char character, uin
     }
 }
 
-static esp_err_t draw_text_with_font(int x, int y, size_t slots, const char *text,
-                                     tft_ec11_font_t font, uint16_t background,
-                                     uint16_t foreground)
+//-- bold renders every drawn run of lit glyph pixels twice: once at its own
+//-- columns and once one pixel to the right, so the native faces read a
+//-- pixel heavier (the extra pixel may take the 1 px inter-character gap).
+static esp_err_t draw_text_with_font(int x, int y, size_t slots, const char* text,
+                                     tft_ec11_font_t font, uint16_t background, uint16_t foreground,
+                                     bool bold)
 {
-    if (!text || !slots || (unsigned)font > (unsigned)TFT_EC11_FONT_17x32) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    const int advance = s_face_advance[font];
-    const int glyph_width = s_face_glyph_width[font];
-    const uint16_t left_bit = s_face_left_pixel_bit[font];
-    ESP_RETURN_ON_ERROR(draw_pixels(x, y, (int)slots * advance, s_face_cell_height[font], background),
-                        TAG, "text clear");
-    size_t byte_index = 0, glyph_index = 0;
-    while (text[byte_index] != '\0' && glyph_index < slots)
+  if (!text || !slots || (unsigned)font > (unsigned)TFT_EC11_FONT_17x32)
+  {
+    return ESP_ERR_INVALID_ARG;
+  }
+  const int advance = s_face_advance[font];
+  const int glyph_width = s_face_glyph_width[font];
+  const uint16_t left_bit = s_face_left_pixel_bit[font];
+  ESP_RETURN_ON_ERROR(draw_pixels(x, y, (int)slots * advance, s_face_cell_height[font], background),
+                      TAG, "text clear");
+  size_t byte_index = 0, glyph_index = 0;
+  while (text[byte_index] != '\0' && glyph_index < slots)
+  {
+    unsigned char character = decode_next_character(text, &byte_index);
+    for (int row = 0; row < s_face_glyph_rows[font]; row++)
     {
-        unsigned char character = decode_next_character(text, &byte_index);
-        for (int row = 0; row < s_face_glyph_rows[font]; row++)
+      uint16_t bits = font_face_row(font, character, row);
+      int col = 0;
+      while (col < glyph_width)
+      {
+        //-- Draw one horizontal run of lit pixels as a single
+        //-- rectangle so each exact glyph pixel is written once and
+        //-- consecutive pixels do not need one SPI call each.
+        if (bits & (left_bit >> col))
         {
-            uint16_t bits = font_face_row(font, character, row);
-            int col = 0;
-            while (col < glyph_width)
-            {
-                //-- Draw one horizontal run of lit pixels as a single
-                //-- rectangle so each exact glyph pixel is written once and
-                //-- consecutive pixels do not need one SPI call each.
-                if (bits & (left_bit >> col))
-                {
-                    int run = 1;
-                    while (col + run < glyph_width && (bits & (left_bit >> (col + run))))
-                    {
-                        run++;
-                    }
-                    draw_pixels(x + (int)glyph_index * advance + col, y + row, run, 1, foreground);
-                    col += run;
-                }
-                else
-                {
-                    col++;
-                }
-            }
+          int run = 1;
+          while (col + run < glyph_width && (bits & (left_bit >> (col + run))))
+          {
+            run++;
+          }
+          draw_pixels(x + (int)glyph_index * advance + col, y + row, run, 1, foreground);
+          if (bold)
+            draw_pixels(x + (int)glyph_index * advance + col + 1, y + row, run, 1, foreground);
+          col += run;
         }
-        glyph_index++;
+        else
+        {
+          col++;
+        }
+      }
     }
-    return ESP_OK;
+    glyph_index++;
+  }
+  return ESP_OK;
 }
 
-esp_err_t tft_ec11_draw_text_font(int x, int y, const char *text, tft_ec11_font_t font,
+esp_err_t tft_ec11_draw_text_font(int x, int y, const char* text, tft_ec11_font_t font,
                                   uint16_t background, uint16_t foreground)
 {
-    if (!text) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    return draw_text_with_font(x, y, count_utf8_characters(text), text, font, background, foreground);
+  return tft_ec11_draw_text_font_bold(x, y, text, font, background, foreground, false);
+}
+
+esp_err_t tft_ec11_draw_text_font_bold(int x, int y, const char* text, tft_ec11_font_t font,
+                                       uint16_t background, uint16_t foreground, bool bold)
+{
+  if (!text)
+  {
+    return ESP_ERR_INVALID_ARG;
+  }
+  return draw_text_with_font(x, y, count_utf8_characters(text), text, font, background, foreground,
+                             bold);
 }
 
 static void emit_button(tft_ec11_event_type_t type, tft_ec11_press_t press, uint32_t ms)

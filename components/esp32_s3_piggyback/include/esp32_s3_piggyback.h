@@ -57,11 +57,23 @@ esp_err_t tft_ec11_clear(void);
 esp_err_t tft_ec11_refresh(const uint16_t *frame_rgb565);
 esp_err_t tft_ec11_fill_rect(int x, int y, int width, int height, uint16_t color);
 esp_err_t tft_ec11_draw_text_simple(int x, int y, const char *text);
-esp_err_t tft_ec11_draw_text_styled(int x, int y, const char *text, uint16_t background,
-									uint8_t font_scale, uint16_t foreground);
-esp_err_t tft_ec11_draw_text(int x, int y, size_t slot_chars, const char *text);
-esp_err_t tft_ec11_draw_text_font(int x, int y, const char *text, tft_ec11_font_t font,
+esp_err_t tft_ec11_draw_text_styled(int x, int y, const char* text, uint16_t background,
+                                    uint8_t font_scale, uint16_t foreground);
+//-- Same as tft_ec11_draw_text_styled with a bold option: every lit pixel
+//-- of the scalable 6x8 face is also drawn one pixel to the right, so the
+//-- strokes read a pixel heavier (the extra pixel may take the
+//-- inter-character gap). bold false keeps the plain rendering.
+esp_err_t tft_ec11_draw_text_styled_bold(int x, int y, const char* text, uint16_t background,
+                                         uint8_t font_scale, uint16_t foreground, bool bold);
+esp_err_t tft_ec11_draw_text(int x, int y, size_t slot_chars, const char* text);
+esp_err_t tft_ec11_draw_text_font(int x, int y, const char* text, tft_ec11_font_t font,
                                   uint16_t background, uint16_t foreground);
+//-- Same as tft_ec11_draw_text_font with a bold option: every run of lit
+//-- glyph pixels is also drawn one pixel to the right, so the native faces
+//-- read a pixel heavier (the extra pixel may take the 1 px
+//-- inter-character gap). bold false keeps the plain rendering.
+esp_err_t tft_ec11_draw_text_font_bold(int x, int y, const char* text, tft_ec11_font_t font,
+                                       uint16_t background, uint16_t foreground, bool bold);
 esp_err_t tft_ec11_inputs_start(size_t queue_length);
 void tft_ec11_inputs_stop(void);
 QueueHandle_t tft_ec11_event_queue(void);
