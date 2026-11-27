@@ -2,8 +2,7 @@
 
 ## Goal
 
-This is a reference for building this reusable ESP-IDF component from scratch for the hardware
-defined by:
+This is a reference for building this reusable ESP-IDF component from scratch for the hardware defined by:
 
 	●	https://github.com/mrWheel/TFT_LCD_Display_EC11_ESP32S3_Board
 
@@ -41,7 +40,13 @@ messages, and example documentation must be written in English.
 - Use native ESP-IDF APIs only; no Arduino framework, 
   no Adafruit_GFX/Adafruit_ST7789, no PlatformIO.
 
+## Component Version
 
+The component version is maintained in `components/esp32_s3_piggyback/idf_component.yml` ánd in PROG_VERSION in `components/esp32_s3_piggyback/esp32_s3_piggyback.c`.
+
+<!--
+Whenever I ask for a commit message, increment the patch version number by 1 in both files.
+-->
 
 ## Hardware reference
 
@@ -122,7 +127,6 @@ See "Kconfig options" below for the complete list, including SPI clock, default 
 inversion/BGR defaults, and input timing thresholds.
 
 
-
 ## Component name and API prefix
 
 Component name: `esp32_s3_piggyback`. Public API prefix: `tft_ec11_`, used consistently across
@@ -131,7 +135,6 @@ all public functions, types, and constants (declared in
 
 The component is a plain ESP-IDF C API using a singleton hardware instance; there is no opaque
 handle and no C++ class, since there is exactly one display/input instance per board.
-
 
 
 ## Project structure (as built)
@@ -166,7 +169,6 @@ esp32-s3-Piggyback/
 
 Keep low-level ST7789 code separate from high-level text/drawing primitives, input handling
 separate from display handling, and the public header free of private implementation details.
-
 
 
 ## Public API
@@ -283,7 +285,6 @@ Both the encoder button and the auxiliary button use the same classification mod
 independently configurable thresholds and use proper debounce handling.
 
 
-
 ## Built-in font
 
 Documented here as the current source of truth for character/text behavior (implemented in
@@ -387,7 +388,6 @@ Do not expose fixed ST7789 protocol constants (opcodes, mandatory init sequence 
 menuconfig options; only board-specific and tunable values belong here.
 
 
-
 ## Logging and error handling
 
 Use ESP-IDF logging (`ESP_LOGE`/`ESP_LOGW`/`ESP_LOGI`/`ESP_LOGD`). Normal operation must not spam
@@ -401,13 +401,11 @@ operations are protected by a mutex so multiple application tasks cannot corrupt
 transfers.
 
 
-
 ## Thread safety
 
 Public display APIs share a mutex around SPI transfers, so calls from multiple tasks are safe
 with respect to each other. Input events are delivered through a FreeRTOS queue, which is safe
 for one or more consumers.
-
 
 
 ## Examples
@@ -478,14 +476,12 @@ source files or component requirements must be mirrored into both
 `examples/basic/testProgram/main/CMakeLists.txt` and the root `main/CMakeLists.txt`.
 
 
-
 ## Test strategy
 
 Where hardware-independent logic exists, use unit tests where practical: RGB888-to-RGB565
 conversion, clipping calculations, text bounding boxes, text-slot replacement calculations,
 press-duration classification, quadrature transition table, encoder detent accumulation.
 Hardware-dependent behavior must be tested with the actual board.
-
 
 
 ## Documentation
@@ -499,13 +495,11 @@ deliberately normalized inside the component, so users of the component never re
 issue themselves.
 
 
-
 ## Component Registry readiness
 
 Keep the component structured for later publication through the Espressif Component Registry:
 a correct `idf_component.yml`, a clean and stable public header, and no exposed private ESP-IDF
 driver objects or internal ST7789 state. Do not publish anything automatically.
-
 
 
 ## Coding style
@@ -514,7 +508,6 @@ Use clean, maintainable C: descriptive names, no magic GPIO numbers in source, n
 ST7789 magic values (document every initialization command), small focused functions, avoid
 unnecessary global mutable state, always check ESP-IDF return values, no Arduino APIs, no
 application-specific UI logic in the component itself.
-
 
 
 ## Non-goals

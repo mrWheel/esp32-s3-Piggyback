@@ -15,8 +15,6 @@
 uint8_t tft_ec11_font_row(unsigned char c, uint8_t row);
 uint8_t tft_ec11_font_medium_row(unsigned char c, uint8_t row);
 uint8_t tft_ec11_font_large_row(unsigned char c, uint8_t row);
-uint16_t tft_ec11_font_xlarge_row(unsigned char c, uint8_t row);
-uint16_t tft_ec11_font_xxlarge_row(unsigned char c, uint8_t row);
 
 typedef struct
 {
@@ -47,9 +45,7 @@ static uint16_t row_large(unsigned char c, uint8_t row)
 static const font_face_t faces[] = {
     { "SMALL   5x7  (cell 6x8)",   5, 7,  1 << 4,  row_small },
     { "MEDIUM  7x12 (cell 8x12)",  7, 12, 1 << 6,  row_medium },
-    { "LARGE   8x16 (cell 9x16)",  8, 16, 1 << 7,  row_large },
-    { "XLARGE  12x24 (cell 13x24)",  12, 24, 1 << 15, tft_ec11_font_xlarge_row },
-    { "XXLARGE 16x32 (cell 17x32)",  16, 32, 1 << 15, tft_ec11_font_xxlarge_row }
+    { "LARGE   8x16 (cell 9x16)",  8, 16, 1 << 7,  row_large }
 };
 
 //-- Render one glyph as ASCII art; '#' marks a lit glyph pixel.
@@ -77,6 +73,214 @@ static int glyph_has_ink(const font_face_t *face, unsigned char c)
         }
     }
     return 0;
+}
+
+//-- Pixel-height faces (10..18 px). The face descriptor is private to
+//-- esp32_s3_piggyback_font.c; the checker only sees the opaque pointer
+//-- and the accessor functions, exactly like the renderer.
+typedef struct tft_ec11_font_px_face_s tft_ec11_font_px_face_t;
+const tft_ec11_font_px_face_t *tft_ec11_font_px_lookup(int height_px);
+uint8_t tft_ec11_font_px_advance_px(const tft_ec11_font_px_face_t *face);
+uint8_t tft_ec11_font_px_glyph_width_px(const tft_ec11_font_px_face_t *face);
+uint16_t tft_ec11_font_px_row(const tft_ec11_font_px_face_t *face, unsigned char c, uint8_t row);
+
+typedef struct
+{
+    int height;
+    int width;
+    int advance;
+} px_expect_t;
+
+//-- The documented monospaced widths and advances of the pixel-height
+//-- API, kept independent from the generator so a wrong table cannot
+//-- validate itself.
+static const px_expect_t s_px_expect[] = {
+    { 10,  7,  8 }, { 11,  8,  9 }, { 12,  9, 10 }, { 13,  9, 10 }, { 14, 10, 12 },
+    { 15, 10, 12 }, { 16, 10, 12 }, { 17, 10, 12 }, { 18, 10, 12 }
+};
+
+static int px_row_lit(const tft_ec11_font_px_face_t *face, unsigned char c, int row, int col)
+{
+    return (tft_ec11_font_px_row(face, c, (uint8_t)row) >> (15 - col)) & 1;
+}
+
+static void check_px_faces(int *failures)
+{
+    //-- Bounds: heights outside 10..18 must resolve to no face at all, and
+    //-- must not crash: 9 and 19 are the neighbouring heights, 0 and
+    //-- negative values and very large values are the wild inputs.
+    static const int bad_heights[] = { 9, 19, 0, -1, -1000000, 1000000 };
+    for (size_t b = 0; b < sizeof(bad_heights) / sizeof(bad_heights[0]); b++)
+    {
+        if (tft_ec11_font_px_lookup(bad_heights[b]) != NULL)
+        {
+            printf("FAIL px: height %d resolves to a face\n", bad_heights[b]);
+            (*failures)++;
+        }
+    }
+
+    for (size_t f = 0; f < sizeof(s_px_expect) / sizeof(s_px_expect[0]); f++)
+    {
+        int height = s_px_expect[f].height, width = s_px_expect[f].width;
+        int advance = s_px_expect[f].advance;
+        char name[32];
+        snprintf(name, sizeof(name), "px %d (bitmap %dx%d, advance %d)", height, width, height,
+                 advance);
+
+        const tft_ec11_font_px_face_t *face = tft_ec11_font_px_lookup(height);
+        if (!face)
+        {
+            printf("FAIL %s: height does not resolve\n", name);
+            (*failures)++;
+            continue;
+        }
+        if (tft_ec11_font_px_advance_px(face) != (uint8_t)advance)
+        {
+            printf("FAIL %s: advance is %u\n", name, (unsigned)tft_ec11_font_px_advance_px(face));
+            (*failures)++;
+        }
+        if (tft_ec11_font_px_glyph_width_px(face) != (uint8_t)width)
+        {
+            printf("FAIL %s: bitmap width is %u\n", name,
+                   (unsigned)tft_ec11_font_px_glyph_width_px(face));
+            (*failures)++;
+        }
+        //-- The monospaced advance is a single value per face (uniform for
+        //-- narrow letters, wide letters, space and fallback by design) and
+        //-- must leave at least one spacing column free of regular ink.
+        if (advance <= width)
+        {
+            printf("FAIL %s: advance does not exceed the bitmap width\n", name);
+            (*failures)++;
+        }
+
+        //-- The dedicated fallback glyph is drawn with the same full-cell
+        //-- box on every face and defines the canvas: row 0 and the last
+        //-- row carry ink, the first row after the canvas must be blank
+        //-- (the row accessor clamps rows beyond the canvas to 0).
+        if (!px_row_lit(face, 0xA7, 0, 0))
+        {
+            printf("FAIL %s: fallback glyph has no top row\n", name);
+            (*failures)++;
+        }
+        if (!px_row_lit(face, 0xA7, height - 1, 0))
+        {
+            printf("FAIL %s: fallback glyph has no bottom row\n", name);
+            (*failures)++;
+        }
+        for (int row = height; row < height + 3; row++)
+        {
+            if (tft_ec11_font_px_row(face, 0xA7, (uint8_t)row) != 0)
+            {
+                printf("FAIL %s: row %d beyond the canvas is not blank\n", name, row);
+                (*failures)++;
+            }
+        }
+
+        for (int c = 33; c <= 126; c++)
+        {
+            int ink = 0;
+            for (int row = 0; row < height; row++)
+            {
+                uint16_t bits = tft_ec11_font_px_row(face, (unsigned char)c, (uint8_t)row);
+                if (bits)
+                {
+                    ink = 1;
+                }
+                //-- Unused row bits (everything right of the bitmap width)
+                //-- must be 0 for every glyph.
+                if (bits & ((1u << (16 - width)) - 1u))
+                {
+                    printf("FAIL %s: glyph 0x%02X row %d has bits outside the width (0x%04X)\n",
+                           name, c, row, bits);
+                    (*failures)++;
+                    break;
+                }
+            }
+            if (!ink)
+            {
+                printf("FAIL %s: glyph 0x%02X '%c' is empty\n", name, c, c);
+                (*failures)++;
+            }
+        }
+        for (int row = 0; row < height + 3; row++)
+        {
+            if (tft_ec11_font_px_row(face, ' ', (uint8_t)row) != 0)
+            {
+                printf("FAIL %s: space glyph is not blank\n", name);
+                (*failures)++;
+                break;
+            }
+        }
+
+        //-- Accent folding: 0xE9 (e-acute) renders the plain 'E' glyph.
+        for (int row = 0; row < height; row++)
+        {
+            if (tft_ec11_font_px_row(face, 0xE9, (uint8_t)row) !=
+                tft_ec11_font_px_row(face, 'E', (uint8_t)row))
+            {
+                printf("FAIL %s: 0xE9 does not fold onto 'E' at row %d\n", name, row);
+                (*failures)++;
+                break;
+            }
+        }
+
+        printf("px %d px face OK (advance %d px, cell %d px)\n", height, advance, height);
+    }
+
+    //-- Monotonic widths and advances through the range (adjacent sizes
+    //-- must offer a meaningful, non-shrinking choice).
+    for (size_t f = 1; f < sizeof(s_px_expect) / sizeof(s_px_expect[0]); f++)
+    {
+        if (s_px_expect[f].width < s_px_expect[f - 1].width ||
+            s_px_expect[f].advance < s_px_expect[f - 1].advance)
+        {
+            printf("FAIL px: %d px does not grow from %d px\n", s_px_expect[f].height,
+                   s_px_expect[f - 1].height);
+            (*failures)++;
+        }
+    }
+
+    //-- The 16, 17 and 18 px faces were generated as nearest-neighbour row
+    //-- enlargements of the 14 px face: every row of those faces must equal
+    //-- the 14 px row closest to it, so each glyph fills its whole cell and
+    //-- the sizes grow strictly larger in 1 px steps (the dedicated
+    //-- fallback glyph is a full-height box and is not part of this
+    //-- relation).
+    const tft_ec11_font_px_face_t *face14 = tft_ec11_font_px_lookup(14);
+    if (!face14)
+    {
+        printf("FAIL px: 14 px face missing for the row-enlargement check\n");
+        (*failures)++;
+    }
+    for (int t = 0; t < 3; t++)
+    {
+        int height = 16 + t;
+        const tft_ec11_font_px_face_t *face = tft_ec11_font_px_lookup(height);
+        if (!face || !face14)
+        {
+            printf("FAIL px: %d px face missing for the row-enlargement check\n", height);
+            (*failures)++;
+            continue;
+        }
+        for (int c = 32; c <= 126; c++)
+        {
+            for (int row = 0; row < height; row++)
+            {
+                int source_row = (2 * row * 14 + height) / (2 * height);
+                if (tft_ec11_font_px_row(face, (unsigned char)c, (uint8_t)row) !=
+                    tft_ec11_font_px_row(face14, (unsigned char)c, (uint8_t)source_row))
+                {
+                    printf("FAIL px %d: glyph 0x%02X row %d is not the enlarged 14 px "
+                           "row %d\n", height, c, row, source_row);
+                    (*failures)++;
+                    break;
+                }
+            }
+        }
+        printf("px %d face is a nearest-neighbour row enlargement of the 14 px face\n",
+               height);
+    }
 }
 
 int main(void)
@@ -150,6 +354,9 @@ int main(void)
             failures++;
         }
     }
+
+    printf("\n=== pixel-height faces 10..18 px ===\n");
+    check_px_faces(&failures);
 
     printf("\n%s\n", failures ? "FONT CHECK FAILED" : "FONT CHECK OK: full ASCII 32..126 coverage on all faces");
     return failures ? 1 : 0;

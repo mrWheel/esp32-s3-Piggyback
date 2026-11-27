@@ -1,3 +1,5 @@
+fileVersion: [4] - 27-11-2026 - 12:28
+
 # esp32_s3_piggyback
 
 Native ESP-IDF component and hardware test projects for the ESP32-S3 Piggyback board.
@@ -70,7 +72,7 @@ void app_main(void)
 
 ## Font sizes
 
-There are five **native bitmap font sizes** (faces). Faces are named after their character cell
+There are three **native bitmap font sizes** (faces). Faces are named after their character cell
 (matrix): the glyph bitmap is 1 px narrower than the cell, the extra column is the inter-character
 gap. Each face stores its own glyph bitmaps and is drawn pixel-accurate at its own size - glyphs
 are never scaled, stretched or interpolated. Pick the face with `tft_ec11_draw_text_font()`:
@@ -80,12 +82,10 @@ are never scaled, stretched or interpolated. Pick the face with `tft_ec11_draw_t
 | `TFT_EC11_FONT_6x8`    | 5x7    | 6 px (1 px gap)   | 8 px                       |
 | `TFT_EC11_FONT_8x12`   | 7x12   | 8 px (1 px gap)   | 12 px                      |
 | `TFT_EC11_FONT_9x16`   | 8x16   | 9 px (1 px gap)   | 16 px                      |
-| `TFT_EC11_FONT_13x24`  | 12x24  | 13 px (1 px gap)  | 24 px                      |
-| `TFT_EC11_FONT_17x32`  | 16x32  | 17 px (1 px gap)  | 32 px                      |
 
-The legacy size names `TFT_EC11_FONT_SMALL`, `TFT_EC11_FONT_MEDIUM` and `TFT_EC11_FONT_LARGE` (and
-the long forms `TFT_EC11_FONT_XLARGE` / `TFT_EC11_FONT_XXLARGE`) are kept as aliases of the matrix
-names with identical enum values; new code should prefer the `TFT_EC11_FONT_<matrix>` names.
+The legacy size names `TFT_EC11_FONT_SMALL`, `TFT_EC11_FONT_MEDIUM` and `TFT_EC11_FONT_LARGE` are
+kept as aliases of the matrix names with identical enum values; new code should prefer the
+`TFT_EC11_FONT_<matrix>` names.
 
 ```c
 // 6x8 face:  5x7 glyphs, 6 px per character, 8 px tall
@@ -96,40 +96,96 @@ tft_ec11_draw_text_font(10, 30, "Temp 21.5 C", TFT_EC11_FONT_8x12, TFT_EC11_BLAC
 
 // 9x16 face:  8x16 glyphs, 9 px per character, 16 px tall
 tft_ec11_draw_text_font(10, 60, "Temp 21.5 C", TFT_EC11_FONT_9x16, TFT_EC11_BLACK, TFT_EC11_WHITE);
-
-// 13x24 face: 12x24 glyphs, 13 px per character, 24 px tall
-tft_ec11_draw_text_font(10, 90, "Temp 21.5 C", TFT_EC11_FONT_13x24, TFT_EC11_BLACK, TFT_EC11_WHITE);
-
-// 17x32 face: 16x32 glyphs, 17 px per character, 32 px tall
-tft_ec11_draw_text_font(10, 120, "Temp 21.5 C", TFT_EC11_FONT_17x32, TFT_EC11_BLACK, TFT_EC11_WHITE);
 ```
 
-All five faces cover printable ASCII 32..126 (space..tilde), with real descenders (g j p q y , ;)
+All three faces cover printable ASCII 32..126 (space..tilde), with real descenders (g j p q y , ;)
 in all faces except the 5x7 one. The 7x12 face and larger draw lowercase as lowercase; the 5x7 face
 folds lowercase to uppercase like the legacy API. Text is UTF-8; accented Latin-1 letters fold onto
 their base glyph, unknown bytes render as a hollow box.
 
-The 13x24 and 17x32 faces are generated on the development machine from the Unicode BDF bitmaps of
-the **Terminus** font (terminus-font 4.49 by Dimitar Toshkov Zhekov, licensed under
-the SIL Open Font License 1.1 - full license text in
-`components/esp32_s3_piggyback/TERMINUS-OFL-1.1.txt`). The 13x24 face uses the Terminus **bold**
-weight (`ter-u24b.bdf`) so its 2 px stems match the visual weight of the 9x16 VGA face on the TFT;
-the 17x32 face uses the regular weight (`ter-u32n.bdf`), which already draws 2 px stems at that
-size. The faces are stored as `static const uint16_t`
-tables (one uint16_t per glyph row, 4,560 + 6,080 bytes of flash) in
-`esp32_s3_piggyback_font.c`; the ESP32-S3 only reads the pre-generated bitmaps. Regenerate them
-with:
-
-```sh
-python3 -I tools/font_gen/generate_fonts.py ter-u24b.bdf ter-u32n.bdf
-```
-
-and replace the two blocks between the `BEGIN/END GENERATED` markers in `esp32_s3_piggyback_font.c`
-with the printed tables (host-side check after regeneration: `tools/font_check/font_check.c`).
-
 The `font_scale` (1-3) of `tft_ec11_set_text_style()` and `tft_ec11_draw_text_styled()` only
 integer-scales the 5x7 face. To get sizes in between without stretched strokes, use
 `tft_ec11_draw_text_font()` with `TFT_EC11_FONT_8x12` or larger instead.
+
+## Pixel-height text (7-15 px)
+
+Beside the three native faces there is a **pixel-height text API**: you ask for an integer
+glyph-canvas height in physical TFT pixels and the component picks the matching bitmap strike.
+Supported heights are **10 through 18 px inclusive**; **11 px is the recommended starting size**
+(50% above the reviewed 5x7 design). Every character of one face shares its baseline, canvas
+height and monospaced advance; the advance includes the spacing columns and the cell height is
+exactly the requested height (add your own line spacing).
+
+| Height (px) | Bitmap width (px) | Monospaced advance (px) |
+| ---: | ---: | ---: |
+| 10 | 7 | 8 |
+| 11 (recommended) | 8 | 9 |
+| 12 | 9 | 10 |
+| 13 | 9 | 10 |
+| 14 | 10 | 12 |
+| 15 | 10 | 12 |
+| 16 | 10 | 12 |
+| 17 | 10 | 12 |
+| 18 | 10 | 12 |
+
+```c
+tft_ec11_font_metrics_t metrics;
+esp_err_t err = tft_ec11_get_font_metrics_px(11, &metrics);
+if (err == ESP_OK)
+{
+    err = tft_ec11_draw_text_px(8, 12, "Energy 1234 W", 11,
+                                TFT_EC11_BLACK, TFT_EC11_WHITE);
+}
+```
+
+- `tft_ec11_get_font_metrics_px()` returns the monospaced advance and the cell height and works
+  before `tft_ec11_init()`. Unsupported heights (outside 10..18), null pointers and an empty
+  string return `ESP_ERR_INVALID_ARG` (same empty-string convention as the other native text
+  entry points) before any LCD transfer.
+- `tft_ec11_draw_text_px()` delegates to `tft_ec11_draw_text_px_bold()` with `bold = false`.
+  Bold extends every lit run one pixel to the right, confined to the cell including its
+  spacing columns; the advance and height stay stable.
+- The draw first clears exactly its own cells (decoded character count x advance) with the
+  background colour. To replace a longer label with a shorter one, clear the previous
+  bounding rectangle with the metrics and `tft_ec11_fill_rect()` first (see the `10` submenu
+  of the test program, option `5`).
+- Text entirely outside the display returns `ESP_ERR_INVALID_ARG` (existing transfer-path
+  behaviour); partially clipped text clips and returns `ESP_OK`; genuine LCD transfer failures
+  are propagated.
+- Coverage and decoding are identical to the native faces: printable ASCII 32..126, UTF-8
+  accented Latin-1 letters folded onto their base glyph, unknown bytes as the dedicated
+  hollow-box fallback glyph. Real descenders (g j p q y , ;) on 10-13 px; the 14 through
+  18 px faces fold lowercase to uppercase like the legacy 5x7 face.
+
+### Face provenance and regeneration
+
+All nine pixel-height faces are **original bitmap strikes authored for this component** (no
+licensed outline font is rasterized, so no Reserved Font Name or license text applies). The
+14 px face is an exact 2x2-block enlargement of the reviewed 5x7 design (including the doubled
+one-column spacing), the 15 px face adds one deliberate blank top row to that grid, the 13 px face
+deepens the descender tails of the 12 px strike with one extra row, the 10-12 px faces are
+hand-authored with two-pixel stems where the glyph has room, and the 16/17/18 px faces are
+nearest-neighbour row enlargements of the 14 px face (every output row is the 14 px row closest
+to it, so each face fills its whole cell and the sizes grow strictly larger in 1 px steps, with
+lowercase folding onto uppercase as on 14/15 px). The deterministic host generator holds the artwork
+and the self checks (metrics, coverage, fallback, unused bits, advance uniformity, monotonic
+widths, the 14 px 2x2 block check, the 16/17/18 px row-enlargement checks and the flash budget):
+
+```sh
+python3 -E tools/font_gen/generate_font_sizes.py --in-place \
+    components/esp32_s3_piggyback/esp32_s3_piggyback_font.c
+python3 -E tools/font_gen/generate_font_sizes.py --contact tools/font_gen/out   # PNG review
+cc -I components/esp32_s3_piggyback/include -o font_check \
+   tools/font_check/font_check.c components/esp32_s3_piggyback/esp32_s3_piggyback_font.c && ./font_check
+```
+
+The generated `static const` tables (96 entries per face: 95 printable ASCII + fallback) live
+between the `BEGIN/END GENERATED-PX-TABLES` markers in `esp32_s3_piggyback_font.c` and are
+linked into `.rodata` (flash only - no PSRAM, internal RAM or heap). Budgeted bitmap data:
+21,945 bytes of glyph rows + 231 bytes of dedicated fallback glyphs = 22,176 bytes; the link
+map measures exactly 0x3c0+0x420+0x900+0x9c0+0xa80+0xb40+0xc00+0xcc0+0xd80 = 22,176 bytes plus
+a 72-byte descriptor table. Contact sheets for 1:1 and enlarged review are in
+`tools/font_gen/out/` (regenerate with the command above).
 
 ## API Reference
 
@@ -294,7 +350,7 @@ tft_ec11_draw_text(10, 80, 12, "99"); // clears the whole 12-character slot firs
 
 #### `esp_err_t tft_ec11_draw_text_font(int x, int y, const char *text, tft_ec11_font_t font, uint16_t background, uint16_t foreground)`
 
-Draws `text` in one of five **native bitmap faces**. Each face stores its own glyph bitmaps and is
+Draws `text` in one of three **native bitmap faces**. Each face stores its own glyph bitmaps and is
 drawn pixel-accurate at its own size; glyphs are never scaled, blended, or interpolated. The cleared
 area is exactly (glyph count × advance width) × cell height, and the advance includes the normal
 1 px inter-character gap. Text is UTF-8; accented Latin-1 letters fold onto their base glyph, and
@@ -305,13 +361,12 @@ bytes without a dedicated glyph render as a hollow box (same rules as `tft_ec11_
 | `TFT_EC11_FONT_6x8` | `TFT_EC11_FONT_SMALL` | 5x7 | 6x8 | the built-in 5x7 font, identical to the legacy API at scale 1; lowercase folds to uppercase |
 | `TFT_EC11_FONT_8x12` | `TFT_EC11_FONT_MEDIUM` | 7x12 | 8x12 | hand-tuned intermediate face with real descenders (g j p q y) and comma/quotes below the baseline |
 | `TFT_EC11_FONT_9x16` | `TFT_EC11_FONT_LARGE` | 8x16 | 9x16 | classic public-domain IBM VGA 8x16 ASCII font with true descenders and full punctuation |
-| `TFT_EC11_FONT_13x24` | `TFT_EC11_FONT_XLARGE` | 12x24 | 13x24 | Terminus 12x24 bitmap face (SIL OFL 1.1), generated table with true descenders and full punctuation |
-| `TFT_EC11_FONT_17x32` | `TFT_EC11_FONT_XXLARGE` | 16x32 | 17x32 | Terminus 16x32 bitmap face (SIL OFL 1.1), generated table with true descenders and full punctuation |
 
-All five faces cover printable ASCII 32..126. The 13x24 and 17x32 tables are generated offline with
-`tools/font_gen/generate_fonts.py` (see "Font sizes" above). The legacy `font_scale` API
-(`tft_ec11_set_text_style`, `tft_ec11_draw_text_styled`) keeps working unchanged and only ever
-scales the 5x7 face; use `tft_ec11_draw_text_font()` to get intermediate sizes without stretching.
+All three faces cover printable ASCII 32..126; their `static const` tables live in
+`esp32_s3_piggyback_font.c` and are verified by the host check `tools/font_check/font_check.c`.
+The legacy `font_scale` API (`tft_ec11_set_text_style`, `tft_ec11_draw_text_styled`) keeps working
+unchanged and only ever scales the 5x7 face; use `tft_ec11_draw_text_font()` to get intermediate
+sizes without stretching, or the pixel-height API (7-15 px) for exact heights.
 
 ```c
 // 6x8 face: 5x7 glyphs in a 6x8 cell
@@ -322,12 +377,45 @@ tft_ec11_draw_text_font(10, 30, "Temp 21.5 C", TFT_EC11_FONT_8x12, TFT_EC11_BLAC
 
 // 9x16 face: 8x16 glyphs in a 9x16 cell
 tft_ec11_draw_text_font(10, 60, "Temp 21.5 C", TFT_EC11_FONT_9x16, TFT_EC11_BLACK, TFT_EC11_WHITE);
+```
 
-// 13x24 face: 12x24 glyphs in a 13x24 cell
-tft_ec11_draw_text_font(10, 90, "Temp 21.5 C", TFT_EC11_FONT_13x24, TFT_EC11_BLACK, TFT_EC11_WHITE);
+#### `esp_err_t tft_ec11_get_font_metrics_px(int height_px, tft_ec11_font_metrics_t *metrics)`
 
-// 17x32 face: 16x32 glyphs in a 17x32 cell
-tft_ec11_draw_text_font(10, 120, "Temp 21.5 C", TFT_EC11_FONT_17x32, TFT_EC11_BLACK, TFT_EC11_WHITE);
+Returns the monospaced `advance_px` and `cell_height_px` of one supported pixel height
+(10..18 px, see "Pixel-height text" above). Works before `tft_ec11_init()`. Returns
+`ESP_ERR_INVALID_ARG` for an unsupported height or a null `metrics` pointer.
+
+```c
+tft_ec11_font_metrics_t metrics;
+if (tft_ec11_get_font_metrics_px(11, &metrics) == ESP_OK) {
+    printf("advance %u px, cell %u px\n", metrics.advance_px, metrics.cell_height_px);
+}
+```
+
+#### `esp_err_t tft_ec11_draw_text_px(int x, int y, const char *text, int height_px, uint16_t background, uint16_t foreground)`
+
+Draws `text` with the bitmap strike of the requested pixel height (10..18 px). `x, y` is the
+top-left corner of the first cell; the draw clears exactly its own cells (decoded character
+count × advance) with `background` first, then paints the lit glyph pixels with `foreground`.
+Delegates to `tft_ec11_draw_text_px_bold()` with `bold = false`. Unsupported heights, null
+`text` and an empty string return `ESP_ERR_INVALID_ARG` before any LCD transfer; fully
+offscreen text returns `ESP_ERR_INVALID_ARG` like the existing native entry points and genuine
+LCD transfer failures are propagated. To replace a longer label with a shorter one, clear the
+previous bounding rectangle with the metrics and `tft_ec11_fill_rect()` first.
+
+```c
+// recommended default size
+tft_ec11_draw_text_px(8, 12, "Energy 1234 W", 11, TFT_EC11_BLACK, TFT_EC11_WHITE);
+```
+
+#### `esp_err_t tft_ec11_draw_text_px_bold(int x, int y, const char *text, int height_px, uint16_t background, uint16_t foreground, bool bold)`
+
+Same as `tft_ec11_draw_text_px()` with a bold option: every run of lit glyph pixels is also
+drawn one pixel to the right; the extra pixel stays inside the cell including its spacing
+columns, and the advance and cell height stay stable. `bold = false` keeps the plain rendering.
+
+```c
+tft_ec11_draw_text_px_bold(8, 30, "ALARM 230 V", 13, TFT_EC11_BLACK, TFT_EC11_YELLOW, true);
 ```
 
 ### Input events

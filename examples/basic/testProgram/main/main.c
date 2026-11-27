@@ -38,7 +38,7 @@ static void menu(uint8_t rotation)
 {
     tft_ec11_text_style_t style = tft_ec11_get_text_style();
     printf("\n=== TFT LCD DISPLAY EC11 TESTPROGRAM ===\n"
-         "Letters A t/m Z, case insensitive, altijd afsluiten met [Enter]\n"
+         "Letters A t/m Z of keuze 10, case insensitive, altijd afsluiten met [Enter]\n"
          "A-D  hoekblok linksboven/rechtsboven/linksonder/rechtsonder\n"
          "E    verticale kleurstroken V1-V8 (links naar rechts)\n"
          "F    horizontale kleurstroken H1-H8 (boven naar onder)\n"
@@ -61,7 +61,8 @@ static void menu(uint8_t rotation)
          "W    extra-knop-events volgen (10 seconden)\n"
          "X    alle input-events volgen (30 seconden)\n"
          "Y    clipping/no-wrap rechterrand\n"
-         "Z    gecombineerde self-test\n", rotation, style.background);
+         "Z    gecombineerde self-test\n"
+         "10   pixelhoogte-tekstapij 10..18 px (standaard 11)\n", rotation, style.background);
 }
 
 static bool read_line(char *line, size_t line_size)
@@ -225,36 +226,62 @@ static void text_overwrite(void)
 //-- The first four lines together cover the complete printable ASCII range
 //-- (32..126) and the fifth line is a legibility sample for baseline,
 //-- descenders, punctuation, spacing and easy-to-confuse glyphs (0/O, 1/l/I,
-//-- 5/S); the font face option draws them with tft_ec11_draw_text_font so
-//-- glyph coverage can be checked on the display itself. Lines wider than
+//-- 5/S, 8/B); the pixel-height demo draws them with tft_ec11_draw_text_px
+//-- so glyph coverage can be checked on the display itself. Lines wider than
 //-- the screen are split into chunks and the chunks are paginated, so even
-//-- the 13x24 and 17x32 faces can be inspected without clipping.
+//-- the widest faces can be inspected without clipping.
 static const char *font_sample_lines[] = {
     " !\"#$%&'()*+,-./012345678",
     ":;<=>?@ABCDEFGHIJKLMNO",
     "PQRSTUVWXYZ[\\]^_`abcdefgh",
     "ijklmnopqrstuvwxyz{|}~",
-    "0123456789 0O 1Il 5S gjpqy ,.:;!?"
+    "0123456789 0O 1Il 5S 8B gjpqy ,.:;!? _@"
 };
 
-static const char *font_face_names[] = {
-    "6x8 cell (5x7 glyph)",
-    "8x12 cell (7x12 glyph)",
-    "9x16 cell (8x16 glyph)",
-    "13x24 cell (12x24 glyph)",
-    "17x32 cell (16x32 glyph)"
-};
-
-static const uint8_t font_face_cell_heights[] = { 8, 12, 16, 24, 32 };
-static const uint8_t font_face_advances[] = { 6, 8, 9, 13, 17 };
+static const uint8_t font_face_cell_heights[] = { 8, 12, 16 };
 
 #define FONT_SAMPLE_MAX_SEGMENTS 32
 
-static void draw_font_sample(tft_ec11_font_t font)
+//-- Standard overview screen: one line per native face, each drawn in its
+//-- own face, listing the cell matrix codes from top to bottom.
+static void draw_font_matrix_overview(void)
 {
+    static const char *matrix_names[] = { "6x8", "8x12", "9x16" };
     tft_ec11_text_style_t style = tft_ec11_get_text_style();
-    const int cell_height = font_face_cell_heights[font];
-    const int advance = font_face_advances[font];
+    int y = 0;
+
+    tft_ec11_clear();
+    for (size_t i = 0; i < sizeof(matrix_names) / sizeof(matrix_names[0]); i++) {
+        tft_ec11_draw_text_font(0, y, matrix_names[i], (tft_ec11_font_t)i,
+                                style.background, style.foreground);
+        y += font_face_cell_heights[i];
+    }
+}
+
+//-- Pixel-height text API demo (10..18 px). The demo always draws with a
+//-- high-contrast white-on-black pair so the small counters in 8, e and a
+//-- can be judged fairly, regular versus bold.
+#define PX_SAMPLE_LINE "0123456789 0O 1Il 5S 8B gjpqy ,.:;!? _@"
+
+//-- The size label on top of the pixel-size browser is always drawn with
+//-- the 15 px face, whatever size the sample below it uses.
+#define PX_BROWSER_TITLE_HEIGHT_PX 15
+
+//-- The 14..18 px faces fill their whole cell, so the browser adds its own
+//-- spacing between the title and the character rows and between rows.
+#define PX_BROWSER_LINE_SPACING_PX 2
+
+static void draw_px_sample(int height_px, bool bold)
+{
+    tft_ec11_font_metrics_t metrics;
+    if (tft_ec11_get_font_metrics_px(height_px, &metrics) != ESP_OK) {
+        puts("Onondersteunde pixelhoogte");
+        return;
+    }
+    const uint16_t background = TFT_EC11_BLACK;
+    const uint16_t foreground = TFT_EC11_WHITE;
+    const int cell_height = metrics.cell_height_px;
+    const int advance = metrics.advance_px;
     const int screen_width = tft_ec11_width();
     const int screen_height = tft_ec11_height();
     const char *segment_text[FONT_SAMPLE_MAX_SEGMENTS];
@@ -270,7 +297,9 @@ static void draw_font_sample(tft_ec11_font_t font)
         rows_per_page = 1;
     }
 
-    //-- Split every sample line into chunks that fit the screen width.
+    //-- Split every sample line into chunks that fit the screen width, so
+    //-- every printable glyph is fully visible on narrow displays and in
+    //-- both rotations (same pagination idea as the native font sample).
     for (size_t line = 0; line < sizeof(font_sample_lines) / sizeof(font_sample_lines[0]); line++) {
         const char *text = font_sample_lines[line];
         int length = (int)strlen(text);
@@ -292,9 +321,7 @@ static void draw_font_sample(tft_ec11_font_t font)
     const int page_count = (segment_count + rows_per_page - 1) / rows_per_page;
     const int page_top = screen_height - rows_per_page * cell_height;
     for (int page = 0; page < page_count; page++) {
-        //-- Clear the whole page area first so shorter rows never leave
-        //-- stale pixels from the previous page.
-        tft_ec11_fill_rect(0, page_top, screen_width, rows_per_page * cell_height, style.background);
+        tft_ec11_fill_rect(0, page_top, screen_width, rows_per_page * cell_height, background);
         for (int row = 0; row < rows_per_page; row++) {
             int segment = page * rows_per_page + row;
             char chunk[64];
@@ -303,33 +330,272 @@ static void draw_font_sample(tft_ec11_font_t font)
             }
             memcpy(chunk, segment_text[segment], (size_t)segment_length[segment]);
             chunk[segment_length[segment]] = '\0';
-            tft_ec11_draw_text_font(0, page_top + row * cell_height, chunk, font,
-                                    style.background, style.foreground);
+            tft_ec11_draw_text_px_bold(0, page_top + row * cell_height, chunk, height_px,
+                                       background, foreground, bold);
         }
         if (page + 1 < page_count) {
-            char line[8];
-            printf("Pagina %d/%d - [Enter] voor volgende pagina\n", page + 1, page_count);
+            char next_line[8];
+            printf("Pagina %d/%d (%d px %s) - [Enter] voor volgende pagina\n", page + 1, page_count,
+                   height_px, bold ? "VET" : "normaal");
             fflush(stdout);
-            if (!read_line(line, sizeof(line))) {
+            if (!read_line(next_line, sizeof(next_line))) {
                 break;
             }
         }
     }
+    printf("Volledige ASCII-proef %d px %s klaar (advance %u px, cel %u px)\n", height_px,
+           bold ? "VET" : "normaal", (unsigned)metrics.advance_px, (unsigned)metrics.cell_height_px);
 }
 
-//-- Standard overview screen: one line per native face, each drawn in its
-//-- own face, listing the cell matrix codes from top to bottom.
-static void draw_font_matrix_overview(void)
+//-- Cell-height ruler: a solid reference rectangle per cell row with the
+//-- comparison line drawn on top of it, so the exact cell height, the
+//-- baseline stability and the descender room can be checked visually.
+static void px_reference_demo(int height_px)
 {
-    static const char *matrix_names[] = { "6x8", "8x12", "9x16", "13x24", "17x32" };
-    tft_ec11_text_style_t style = tft_ec11_get_text_style();
-    int y = 0;
+    tft_ec11_font_metrics_t metrics;
+    if (tft_ec11_get_font_metrics_px(height_px, &metrics) != ESP_OK) {
+        puts("Onondersteunde pixelhoogte");
+        return;
+    }
+    const uint16_t background = TFT_EC11_BLACK;
+    const uint16_t foreground = TFT_EC11_WHITE;
+    const int cell_height = metrics.cell_height_px;
+    const int screen_width = tft_ec11_width();
+    const int screen_height = tft_ec11_height();
+    int rows = screen_height / (cell_height * 2);
+
+    if (rows < 1) {
+        rows = 1;
+    }
+    tft_ec11_clear();
+    for (int row = 0; row < rows; row++) {
+        int y = row * cell_height * 2;
+        //-- Solid reference block exactly one cell tall, full width.
+        tft_ec11_fill_rect(0, y, screen_width, cell_height, TFT_EC11_BLUE);
+        tft_ec11_draw_text_px(0, y, PX_SAMPLE_LINE, height_px, background, foreground);
+        tft_ec11_fill_rect(0, y + cell_height, screen_width, cell_height, TFT_EC11_BLUE);
+        tft_ec11_draw_text_px_bold(0, y + cell_height, PX_SAMPLE_LINE, height_px, background,
+                                   foreground, true);
+    }
+    printf("Referentie %d px: blauwe blokken zijn exact %u px hoog; witte regels normaal en vet\n",
+           height_px, (unsigned)metrics.cell_height_px);
+}
+
+//-- Replacement test: the draw only clears its own cells, so a shorter
+//-- label needs the previous bounding rectangle (decoded character count x
+//-- advance from the metrics API) cleared with tft_ec11_fill_rect() first.
+static void px_replace_demo(int height_px)
+{
+    tft_ec11_font_metrics_t metrics;
+    if (tft_ec11_get_font_metrics_px(height_px, &metrics) != ESP_OK) {
+        puts("Onondersteunde pixelhoogte");
+        return;
+    }
+    const uint16_t background = TFT_EC11_BLACK;
+    const uint16_t foreground = TFT_EC11_WHITE;
+    const int x = 8;
+    const int y = tft_ec11_height() / 2 - metrics.cell_height_px;
+    const char *long_label = "Vermogen 123456789 W";
+    const char *short_label = "Klaar 5 W";
 
     tft_ec11_clear();
-    for (size_t i = 0; i < sizeof(matrix_names) / sizeof(matrix_names[0]); i++) {
-        tft_ec11_draw_text_font(0, y, matrix_names[i], (tft_ec11_font_t)i,
-                                style.background, style.foreground);
-        y += font_face_cell_heights[i];
+    tft_ec11_draw_text_px(x, y, long_label, height_px, background, foreground);
+    printf("Lange label getekend op x=%d y=%d (%d px); [Enter] na controle\n", x, y, height_px);
+    fflush(stdout);
+    char wait_line[8];
+    if (!read_line(wait_line, sizeof(wait_line))) {
+        return;
+    }
+    tft_ec11_fill_rect(x, y, (int)strlen(long_label) * metrics.advance_px,
+                       metrics.cell_height_px, background);
+    tft_ec11_draw_text_px(x, y, short_label, height_px, background, foreground);
+    printf("Kort label gezet; verwachting: geen lossepixels rechts van 'Klaar 5 W'\n");
+}
+
+//-- Clipping test: partially offscreen draws must clip (ESP_OK), a draw
+//-- entirely outside the display must report the usual
+//-- ESP_ERR_INVALID_ARG, and nothing may wrap or corrupt the screen.
+static void px_clipping_demo(int height_px)
+{
+    tft_ec11_font_metrics_t metrics;
+    if (tft_ec11_get_font_metrics_px(height_px, &metrics) != ESP_OK) {
+        puts("Onondersteunde pixelhoogte");
+        return;
+    }
+    const uint16_t background = TFT_EC11_BLACK;
+    const uint16_t foreground = TFT_EC11_WHITE;
+    const int screen_width = tft_ec11_width();
+    const int screen_height = tft_ec11_height();
+    const int advance = metrics.advance_px;
+
+    tft_ec11_clear();
+    esp_err_t right = tft_ec11_draw_text_px(screen_width - 3 * advance, 8, "CLIP RECHTS 0123456789",
+                                            height_px, background, foreground);
+    esp_err_t bottom = tft_ec11_draw_text_px(0, screen_height - metrics.cell_height_px / 2,
+                                             "CLIP ONDER 0123456789", height_px, background,
+                                             foreground);
+    esp_err_t offscreen = tft_ec11_draw_text_px(screen_width + 10, 8, "HELEMAAL BUITEN", height_px,
+                                                background, foreground);
+    esp_err_t negative = tft_ec11_draw_text_px(-2 * advance, screen_height - advance,
+                                               "LINKSBUITEN DEELS", height_px, background,
+                                               foreground);
+    printf("Clip rechts=%s, clip onder=%s, helemaal buiten=%s, links deels=%s\n",
+           esp_err_to_name(right), esp_err_to_name(bottom), esp_err_to_name(offscreen),
+           esp_err_to_name(negative));
+    puts("Verwacht: deels = OK en afgeknipt, helemaal buiten = INVALID_ARG");
+}
+
+//-- One browser page: every printable ASCII character (32..126) at the
+//-- selected pixel height, flowed over as many lines as fit below the
+//-- title, plus the height as a title, on a clean high-contrast
+//-- background.
+static void draw_px_browser_page(int height_px)
+{
+    tft_ec11_font_metrics_t metrics;
+    if (tft_ec11_get_font_metrics_px(height_px, &metrics) != ESP_OK) {
+        return;
+    }
+    const uint16_t background = TFT_EC11_BLACK;
+    const uint16_t foreground = TFT_EC11_WHITE;
+    const int screen_width = tft_ec11_width();
+    const int screen_height = tft_ec11_height();
+    int chars_per_row = (screen_width - 8) / (int)metrics.advance_px;
+    int rows_available = (screen_height - 4 - PX_BROWSER_TITLE_HEIGHT_PX -
+                          PX_BROWSER_LINE_SPACING_PX) /
+                         ((int)metrics.cell_height_px + PX_BROWSER_LINE_SPACING_PX);
+    char title[32];
+    char row[96];
+
+    tft_ec11_clear();
+    snprintf(title, sizeof(title), "%d PX", height_px);
+    tft_ec11_draw_text_px(4, 4, title, PX_BROWSER_TITLE_HEIGHT_PX, background, foreground);
+    if (chars_per_row < 1) {
+        chars_per_row = 1;
+    }
+    for (int line = 0; line < rows_available; line++) {
+        int first_code = 32 + line * chars_per_row;
+        int count;
+        if (first_code > 126) {
+            break;
+        }
+        count = chars_per_row;
+        if (first_code + count > 127) {
+            count = 127 - first_code;
+        }
+        for (int i = 0; i < count; i++) {
+            row[i] = (char)(first_code + i);
+        }
+        row[count] = '\0';
+        tft_ec11_draw_text_px(4, 4 + PX_BROWSER_TITLE_HEIGHT_PX +
+                                 PX_BROWSER_LINE_SPACING_PX +
+                                 line * ((int)metrics.cell_height_px +
+                                         PX_BROWSER_LINE_SPACING_PX),
+                              row, height_px, background, foreground);
+    }
+}
+
+//-- Pixel-size browser (text-settings option 9): clears the screen and
+//-- starts at the smallest pixel height. Every rotary encoder turn moves to
+//-- the next size (turning the other way goes to the previous one); after
+//-- the largest height it wraps back to the smallest and vice versa. The
+//-- encoder button ends the browser and returns to the text menu.
+static void px_size_browser(void)
+{
+    int height_px = TFT_EC11_FONT_MIN_HEIGHT_PX;
+
+    puts("Encoder doorloopt de pixelgroottes 10..18 px (na de grootste terug naar de "
+         "kleinste); encoderknop = terug naar het tekstmenu.");
+    draw_px_browser_page(height_px);
+    printf("Pixelhoogte: %d px\n", height_px);
+
+    while (true) {
+        tft_ec11_event_t event;
+        if (!tft_ec11_get_event(&event, pdMS_TO_TICKS(100))) {
+            continue;
+        }
+        if (event.type == TFT_EC11_EVENT_ENCODER_BUTTON) {
+            printf("Pixelgrootte %d px; terug naar het tekstmenu\n", height_px);
+            return;
+        }
+        if (event.type != TFT_EC11_EVENT_ROTATE || event.steps == 0) {
+            continue;
+        }
+        height_px += (event.steps > 0) ? 1 : -1;
+        if (height_px > TFT_EC11_FONT_MAX_HEIGHT_PX) {
+            height_px = TFT_EC11_FONT_MIN_HEIGHT_PX;
+        } else if (height_px < TFT_EC11_FONT_MIN_HEIGHT_PX) {
+            height_px = TFT_EC11_FONT_MAX_HEIGHT_PX;
+        }
+        draw_px_browser_page(height_px);
+        printf("Pixelhoogte: %d px\n", height_px);
+    }
+}
+
+//-- Height selector for the pixel-height API: defaults to 11 px (the
+//-- recommended starting size) and cycles 10 -> 18 -> 10 in order.
+static void px_height_menu(void)
+{
+    static int px_height = 11;
+    char line[64];
+
+    while (true) {
+        tft_ec11_font_metrics_t metrics;
+        bool metrics_ok = (tft_ec11_get_font_metrics_px(px_height, &metrics) == ESP_OK);
+        printf("\n=== PIXELHOOGTE TEKENAPI %d..%d px (huidig %d px) ===\n"
+               "1  pixelhoogte volgende (10..18, standaard 11)\n"
+               "2  volledige ASCII-proef normaal\n"
+               "3  volledige ASCII-proef VET\n"
+               "4  vergelijkingsregels + referentieblokken (celhoogte-control)\n"
+               "5  lang label door kort label vervangen (metrics + fill_rect)\n"
+               "6  afgeknipte tekst bij de schermranden\n"
+               "8  terug naar hoofdmenu\n",
+               TFT_EC11_FONT_MIN_HEIGHT_PX, TFT_EC11_FONT_MAX_HEIGHT_PX, px_height);
+        if (metrics_ok) {
+            printf("Metrics %d px: advance %u px, celhoogte %u px\n", px_height,
+                   (unsigned)metrics.advance_px, (unsigned)metrics.cell_height_px);
+        }
+        write(STDOUT_FILENO, "Pixel keuze => ", 15);
+        fsync(STDOUT_FILENO);
+
+        if (!read_line(line, sizeof(line))) {
+            return;
+        }
+
+        char choice = 0;
+        for (char *p = line; *p; p++) {
+            if (isdigit((unsigned char)*p)) {
+                choice = *p;
+                break;
+            }
+        }
+
+        switch (choice) {
+        case '1':
+            px_height = (px_height >= TFT_EC11_FONT_MAX_HEIGHT_PX) ? TFT_EC11_FONT_MIN_HEIGHT_PX
+                                                                    : px_height + 1;
+            printf("Pixelhoogte: %d px\n", px_height);
+            break;
+        case '2':
+            draw_px_sample(px_height, false);
+            break;
+        case '3':
+            draw_px_sample(px_height, true);
+            break;
+        case '4':
+            px_reference_demo(px_height);
+            break;
+        case '5':
+            px_replace_demo(px_height);
+            break;
+        case '6':
+            px_clipping_demo(px_height);
+            break;
+        case '8':
+            return;
+        default:
+            puts("Gebruik 1, 2, 3, 4, 5, 6 of 8");
+            break;
+        }
     }
 }
 
@@ -379,10 +645,9 @@ static void text_settings_menu(void)
              "6  enter text\n"
              "7  show selected settings\n"
              "8  return to main menu\n"
-             "9  font face: %s (redraws full ASCII sample)\n",
+             "9  pixelgrootte-browser 10..18 px (draai aan de encoder, encoderknop = terug)\n",
                background_names[background_index], style.font_scale,
-               text_color_names[text_color_index], text_x, text_y,
-               font_face_names[font_face]);
+               text_color_names[text_color_index], text_x, text_y);
         write(STDOUT_FILENO, "Text choice => ", 15);
         fsync(STDOUT_FILENO);
 
@@ -459,9 +724,7 @@ static void text_settings_menu(void)
         case '8':
             return;
         case '9':
-            font_face = (font_face + 1) % (sizeof(font_face_names) / sizeof(font_face_names[0]));
-            printf("Font face: %s\n", font_face_names[font_face]);
-            draw_font_sample(font_face);
+            px_size_browser();
             break;
         default:
             puts("Use 0, 1, 2, 3, 4, 5, 6, 7, 8, or 9");
@@ -555,6 +818,13 @@ void app_main(void)
 
         if (!read_line(line, sizeof(line))) {
             break;
+        }
+
+        //-- The pixel-height text API has the one numeric main-menu choice
+        //-- (every A-Z letter is taken by the legacy display tests).
+        if (strstr(line, "10") != NULL) {
+            px_height_menu();
+            continue;
         }
 
         char c = 0;

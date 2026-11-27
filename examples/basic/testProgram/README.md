@@ -1,3 +1,5 @@
+fileVersion: [4] - 27-11-2026 - 13:13
+
 # Interactive testProgram
 
 Flash this project and use the serial monitor at 115200 baud. Commands are single letters A-Z,
@@ -9,18 +11,23 @@ numbered/color-named stripe positions. The serial output is the authoritative ma
 physical observations. P and Q intentionally toggle raw panel inversion so incorrect panel behavior can
 be diagnosed. The expected production setting is Q / INV ON.
 
-## Font faces submenu
+## Text-settings submenu
 
-The `J` text-settings submenu has option `9`, which cycles the face used by `tft_ec11_draw_text_font()`:
-6x8 cell (5x7 glyph) -> 8x12 (7x12) -> 9x16 (8x16) -> 13x24 (12x24) -> 17x32 (16x32) -> 6x8. Every step
-redraws sample lines at the bottom of the screen that together contain the complete printable ASCII
-range (32..126) plus a legibility sample (`0123456789 0O 1Il 5S gjpqy ,.:;!?`), so baseline, descenders,
-punctuation, spacing and digit legibility of the selected face can be verified on the display. Lines
-wider than the screen are split into chunks and paginated (press Enter for the next page), so the
-13x24 and 17x32 faces are fully inspectable. Option `6` (enter text)
-draws the typed text with the selected face; with the 6x8 cell face it uses the legacy scale-based path.
-The same coverage can be proven without hardware by compiling and running `tools/font_check/font_check.c`
-on the host (see [TESTING.md](../../../TESTING.md)).
+The `J` text-settings submenu has option `0`, the standard overview screen: one line per native
+face (6x8 cell with 5x7 glyph, 8x12 with 7x12, 9x16 with 8x16), each drawn in its own face.
+Option `6` (enter text) draws the typed text in the 6x8 face at the selected x/y position using
+the legacy scale-based path.
+
+Option `9` opens the **pixel-size browser**: the screen clears and every printable ASCII
+character (32..126) is shown at the smallest pixel height (10 px) of the pixel-height API,
+flowed over as many lines as fit below the title. Because the 14..18 px faces fill their whole
+cell, the browser adds its own 2 px line spacing below the title and between the rows. The
+size label on top of the screen is always drawn with the 15 px face. Every turn of the rotary encoder redraws the characters one
+pixel size larger (turning the other way one smaller); after the largest height (18 px) it
+wraps back to the smallest and vice versa. Pressing the encoder button returns to the text
+menu.
+The same coverage can be proven without hardware by compiling and running
+`tools/font_check/font_check.c` on the host (see [TESTING.md](../../../TESTING.md)).
 
 ## SDcard submenu
 
