@@ -6,13 +6,16 @@
 # ------------------------
 #   14 px (10 wide, advance 12): an exact 2x expansion of the component's
 #                                own reviewed 5x7 bitmap design, stored
-#                                here as BASE_5X7 (an exact copy of the
-#                                procedural tables of tft_ec11_font_row(),
-#                                lowercase folded to uppercase, so a..z
-#                                draw as A..Z). Every lit source pixel
-#                                becomes a solid 2x2 block; the one-column
-#                                spacing becomes two columns (verified by
-#                                the host checker).
+#                                here as the BASE_5X7_* tables (digits,
+#                                uppercase letters, special cases and
+#                                punctuation are an exact copy of the
+#                                procedural data of tft_ec11_font_row();
+#                                a..z use the compact BASE_5X7_LOWER
+#                                strikes of the same design family, so the
+#                                face has real lowercase). Every lit
+#                                source pixel becomes a solid 2x2 block;
+#                                the one-column spacing becomes two
+#                                columns (verified by the host checker).
 #   15 px (10 wide, advance 12): the 14 px double-pixel grid plus one
 #                                deliberate blank row at the top, which
 #                                improves the line spacing without touching
@@ -32,8 +35,8 @@
 #                                whole cell exactly like the 14 and 15 px
 #                                faces and the sizes grow strictly larger
 #                                in 1 px steps (verified by the host
-#                                checker). Lowercase keeps folding onto
-#                                uppercase, as on 14 and 15 px.
+#                                checker). The compact lowercase of the
+#                                14 px face is inherited unchanged.
 #
 # Layout contract (see fontSizes.md): monospaced; the cell is exactly the
 # requested height; advance = bitmap width + spacing (1 column, 2 columns
@@ -73,18 +76,22 @@ GLYPH_COUNT = LAST - FIRST + 1          # 95 dedicated ASCII glyphs
 FALLBACK_INDEX = GLYPH_COUNT             # dedicated fallback glyph
 
 # height_px: (bitmap width, monospaced advance, baseline row, cap top row,
-# x-height top row, last descender row, true-lowercase face?)
-# The baseline/cap/x rows only drive the generator's self checks.
+# x-height top row, last descender row, face mode)
+# Face mode "full" = authored lowercase with real descenders (10..13 px);
+# "compact" = 5x7-derived lowercase kept inside the cell, no descenders
+# (14..18 px). On the compact faces the cap-top/x-top rows delimit the
+# band guaranteed blank above the x-height of the x-height letters. The
+# baseline/cap/x rows only drive the generator's self checks.
 METRICS = {
-    10: ( 7,  8, 8, 1, 4, 9, True),
-    11: ( 8,  9, 9, 1, 5, 10, True),
-    12: ( 9, 10, 10, 1, 5, 11, True),
-    13: ( 9, 10, 10, 1, 5, 12, True),
-    14: (10, 12, 13, 2, 4, 13, False),
-    15: (10, 12, 14, 3, 5, 14, False),
-    16: (10, 12, 15, 4, 6, 15, False),
-    17: (10, 12, 16, 5, 7, 16, False),
-    18: (10, 12, 17, 6, 8, 17, False),
+    10: ( 7,  8, 8, 1, 4, 9, "full"),
+    11: ( 8,  9, 9, 1, 5, 10, "full"),
+    12: ( 9, 10, 10, 1, 5, 11, "full"),
+    13: ( 9, 10, 10, 1, 5, 12, "full"),
+    14: (10, 12, 13, 2, 4, 13, "compact"),
+    15: (10, 12, 14, 3, 5, 14, "compact"),
+    16: (10, 12, 15, 2, 4, 15, "compact"),
+    17: (10, 12, 16, 2, 4, 16, "compact"),
+    18: (10, 12, 17, 2, 5, 17, "compact"),
 }
 
 HEIGHTS = tuple(range(10, 19))
@@ -114,10 +121,16 @@ DESCENDER_CODES = (ord("g"), ord("j"), ord("p"), ord("q"), ord("y"),
 # reach the cap rows on the true-lowercase faces.
 NON_ASCENDER_LOWER = tuple(ord(c) for c in "aegmnopqrsuvwxz")
 
+# Lowercase letters whose compact design keeps the band above the x-height
+# blank on the compact faces (the dots of i and j sit just above that
+# band); the self check requires those rows to stay empty.
+COMPACT_X_LOWER = tuple(ord(c) for c in "acemnopqrsuvwxzij")
+
 # The reviewed 5x7 design: seven rows of five pixels per printable code
 # (bit 4 = leftmost column), an exact copy of the procedural data in
-# tft_ec11_font_row(): digits, letters (lowercase a-z folds to uppercase
-# there and therefore shares the uppercase entry here), the dedicated
+# tft_ec11_font_row(): digits, letters (that legacy face folds a-z onto
+# A-Z and therefore shares the uppercase entry; the pixel-height faces use
+# the compact BASE_5X7_LOWER strikes below for a..z instead), the dedicated
 # special cases and the punctuation table, in the same order.
 BASE_5X7_DIGITS = (
     (14, 17, 19, 21, 25, 17, 14), (4, 12, 4, 4, 4, 4, 14), (14, 17, 1, 2, 4, 8, 31),
@@ -136,6 +149,25 @@ BASE_5X7_LETTERS = (
     (15, 16, 16, 14, 1, 1, 30), (31, 4, 4, 4, 4, 4, 4), (17, 17, 17, 17, 17, 17, 14),
     (17, 17, 17, 17, 17, 10, 4), (17, 17, 17, 21, 21, 21, 10), (17, 17, 10, 4, 10, 17, 17),
     (17, 17, 10, 4, 4, 4, 4), (31, 1, 2, 4, 8, 16, 31),
+)
+
+# Compact lowercase strikes a..z for the 14 px face, in the same design
+# family as the uppercase table so every lit pixel still becomes a solid
+# 2x2 block (uniform 2 px strokes). No descenders: g j p q y end on the
+# baseline row, and the x-height letters keep the rows above the x-height
+# blank (the dots of i and j sit just above the guarded band). Every
+# letter differs from its uppercase partner. The 15..18 px faces inherit
+# these strikes from the 14 px face.
+BASE_5X7_LOWER = (
+    (0, 0, 14, 1, 15, 17, 15), (16, 16, 30, 17, 17, 17, 30), (0, 0, 14, 17, 16, 16, 14),
+    (1, 1, 15, 17, 17, 17, 15), (0, 0, 14, 17, 31, 16, 14), (14, 17, 16, 30, 16, 16, 16),
+    (0, 0, 14, 17, 17, 15, 1), (16, 16, 30, 17, 17, 17, 17), (4, 0, 4, 4, 4, 4, 4),
+    (2, 0, 2, 2, 2, 2, 12), (16, 16, 18, 20, 24, 20, 18), (12, 4, 4, 4, 4, 4, 14),
+    (0, 0, 30, 21, 21, 21, 17), (0, 0, 30, 17, 17, 17, 17), (0, 0, 14, 17, 17, 17, 14),
+    (0, 0, 30, 17, 17, 17, 16), (0, 0, 15, 17, 17, 15, 1), (0, 0, 28, 18, 16, 16, 16),
+    (0, 0, 15, 16, 14, 1, 30), (4, 4, 31, 4, 4, 5, 14), (0, 0, 17, 17, 17, 17, 14),
+    (0, 0, 17, 17, 17, 10, 4), (0, 0, 17, 17, 21, 21, 10), (0, 0, 17, 10, 4, 10, 17),
+    (0, 0, 17, 10, 10, 4, 4), (0, 0, 31, 2, 4, 8, 31),
 )
 
 BASE_5X7_SPECIAL = {
@@ -503,6 +535,16 @@ def base_5x7_glyph(code):
     raise KeyError(code)
 
 
+def base_5x7_lower(code):
+    """Return the seven 5-bit rows (bit 4 = leftmost column) of the
+    reviewed 5x7 design for one printable code, for the pixel-height
+    faces: the compact lowercase strikes for a..z and, for every other
+    code, the same entry base_5x7_glyph() returns."""
+    if ord("a") <= code <= ord("z"):
+        return BASE_5X7_LOWER[code - ord("a")]
+    return base_5x7_glyph(code)
+
+
 def expand_rows_double(rows):
     """Double-pixel expansion of the 5x7 design: each lit source pixel
     becomes a solid 2x2 block (two adjacent columns, two adjacent rows).
@@ -555,9 +597,10 @@ def build_faces():
     leftmost pixel at the most significant bit of the row."""
     faces = {}
 
-    # 14 px: exact 2x expansion; 15 px: the 14 px grid plus one deliberate
+    # 14 px: exact 2x expansion of the reviewed design with the compact
+    # lowercase strikes for a..z; 15 px: the 14 px grid plus one deliberate
     # blank top row for line spacing (all 2 px strokes retained).
-    faces[14] = [expand_rows_double(base_5x7_glyph(code))
+    faces[14] = [expand_rows_double(base_5x7_lower(code))
                  for code in range(FIRST, LAST + 1)]
     faces[14].append(expand_rows_double(BASE_5X7_FALLBACK))
     faces[15] = [[0] + rows for rows in faces[14]]
@@ -608,9 +651,9 @@ def build_faces():
     # 16/17/18 px: nearest-neighbour row enlargements of the 14 px face:
     # every output row is the 14 px row closest to it, so each face fills
     # its whole cell exactly like the 14 and 15 px faces and the sizes grow
-    # strictly larger in 1 px steps. Lowercase keeps folding onto uppercase,
-    # as on 14/15 px. The dedicated fallback is a full-height box built
-    # fresh for each height.
+    # strictly larger in 1 px steps. The compact lowercase strikes are
+    # inherited from the 14 px face. The dedicated fallback is a
+    # full-height box built fresh for each height.
     for size in (16, 17, 18):
         face = [[stretched_row(rows, size, row) for row in range(size)]
                 for rows in faces[14][:GLYPH_COUNT]]
@@ -641,7 +684,7 @@ def check_faces(faces):
     total_bytes = 0
 
     for size in HEIGHTS:
-        width, advance, base, cap_top, x_top, desc_hi, true_lower = METRICS[size]
+        width, advance, base, cap_top, x_top, desc_hi, face_mode = METRICS[size]
         face = faces[size]
         if len(face) != GLYPH_COUNT + 1:
             problems.append("size %d: %d entries" % (size, len(face)))
@@ -679,13 +722,15 @@ def check_faces(faces):
             problems.append("size %d: fallback glyph is empty" % size)
 
         # Baseline geometry: digits and uppercase letters touch the
-        # baseline row; on the true-lowercase faces the descender set
-        # carries ink below the baseline and x-height glyphs do not reach
-        # the cap rows.
+        # baseline row; on the full faces the descender set carries ink
+        # below the baseline and x-height glyphs do not reach the cap
+        # rows; on the compact faces every lowercase letter must differ
+        # from its uppercase partner and the x-height letters must keep
+        # the band above the x-height blank.
         for code in list(range(ord("0"), ord("9") + 1)) + list(range(ord("A"), ord("Z") + 1)):
             if not faces[size][code - FIRST][base]:
                 problems.append("size %d: %c does not touch the baseline row" % (size, code))
-        if true_lower:
+        if face_mode == "full":
             for code in DESCENDER_CODES:
                 if not any(faces[size][code - FIRST][base + 1:desc_hi + 1]):
                     problems.append("size %d: %c has no ink below the baseline" % (size, code))
@@ -695,9 +740,14 @@ def check_faces(faces):
                     problems.append("size %d: %c reaches the cap rows" % (size, code))
         else:
             for code in range(ord("a"), ord("z") + 1):
-                if faces[size][code - FIRST] != faces[size][code - FIRST - 32]:
-                    problems.append("size %d: %c does not fold onto %c"
+                if faces[size][code - FIRST] == faces[size][code - FIRST - 32]:
+                    problems.append("size %d: %c is identical to its uppercase partner %c"
                                     % (size, code, code - 32))
+            for code in COMPACT_X_LOWER:
+                rows = faces[size][code - FIRST]
+                if any(rows[cap_top:x_top]):
+                    problems.append("size %d: %c has ink in the blank band above the x-height"
+                                    % (size, code))
 
     # Monotonic bitmap widths and advances through the range.
     for size in HEIGHTS[1:]:
@@ -768,7 +818,7 @@ def emit_block(faces):
                 "//+- Artwork: original bitmap strikes for this component; the        +-//\n"
                 "//+   14/15 px faces derive from the reviewed 5x7 design and the     +-//\n"
                 "//+   16/17/18 px faces are nearest-neighbour row enlargements of    +-//\n"
-                "//+   the 14 px face (lowercase folds onto uppercase above 13 px).   +//") % VERSION)
+                "//+   the 14 px face (real lowercase a..z on every face).            +//") % VERSION)
     for size in HEIGHTS:
         width, advance = METRICS[size][0], METRICS[size][1]
         out.append("\n//-- Pixel-height face %d px: %d x %d bitmap, monospaced "

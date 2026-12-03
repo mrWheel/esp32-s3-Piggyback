@@ -1,4 +1,4 @@
-fileVersion: [5] - 27-11-2026 - 13:13
+fileVersion: [6] - 03-12-2026 - 18:58
 
 # Hardware feedback checklist
 
@@ -37,8 +37,9 @@ Build `examples/basic/testProgram`, open the 115200-baud monitor, enter a letter
      16:12, 17:12, 18:12 px) and cell height equal to the selected height.
   2. `2` Enter pages through the complete printable ASCII sample (32..126 plus the legibility
      line) in regular weight: every glyph visible, nothing clipped, uniform advance, stable
-     baselines, `g j p q y , ;` descending below the baseline on 10..13 px, lowercase
-     folded to uppercase on 14..18 px, unknown bytes as hollow boxes.
+     baselines, `g j p q y , ;` descending below the baseline on 10..13 px, lowercase drawn
+     as lowercase on 14..18 px (compact design: `g j p q y` end on the baseline, no
+     descenders), unknown bytes as hollow boxes.
   3. `3` Enter repeats the sample in bold: strokes read one pixel heavier without merging the
      small counters in `8`, `e` and `a` (compare regular versus bold at normal viewing distance;
      record any size-specific design adjustment).

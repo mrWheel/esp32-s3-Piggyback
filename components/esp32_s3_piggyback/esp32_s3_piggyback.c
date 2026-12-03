@@ -15,7 +15,7 @@
 //-- Library version. Kept in exactly one place; the version travels with the
 //-- source file headers (Date/Build) and with idf_component.yml. Callers read
 //-- it through piggyBackVersion().
-static const char *PROG_VERSION = "v1.6.0";
+static const char *PROG_VERSION = "v1.6.1";
 
 uint8_t tft_ec11_font_row(unsigned char c, uint8_t row);
 uint8_t tft_ec11_font_medium_row(unsigned char c, uint8_t row);

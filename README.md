@@ -1,4 +1,4 @@
-fileVersion: [4] - 27-11-2026 - 12:28
+fileVersion: [5] - 03-12-2026 - 18:58
 
 # esp32_s3_piggyback
 
@@ -154,22 +154,25 @@ if (err == ESP_OK)
   are propagated.
 - Coverage and decoding are identical to the native faces: printable ASCII 32..126, UTF-8
   accented Latin-1 letters folded onto their base glyph, unknown bytes as the dedicated
-  hollow-box fallback glyph. Real descenders (g j p q y , ;) on 10-13 px; the 14 through
-  18 px faces fold lowercase to uppercase like the legacy 5x7 face.
+  hollow-box fallback glyph. All nine faces draw lowercase as lowercase: real descenders
+  (g j p q y , ;) on 10-13 px; compact lowercase without descenders (g j p q y end on the
+  baseline) on the 14 through 18 px faces.
 
 ### Face provenance and regeneration
 
 All nine pixel-height faces are **original bitmap strikes authored for this component** (no
 licensed outline font is rasterized, so no Reserved Font Name or license text applies). The
 14 px face is an exact 2x2-block enlargement of the reviewed 5x7 design (including the doubled
-one-column spacing), the 15 px face adds one deliberate blank top row to that grid, the 13 px face
-deepens the descender tails of the 12 px strike with one extra row, the 10-12 px faces are
+one-column spacing), with the compact lowercase strikes of the same design family for a..z (real
+lowercase, no descenders), the 15 px face adds one deliberate blank top row to that grid, the 13 px
+face deepens the descender tails of the 12 px strike with one extra row, the 10-12 px faces are
 hand-authored with two-pixel stems where the glyph has room, and the 16/17/18 px faces are
 nearest-neighbour row enlargements of the 14 px face (every output row is the 14 px row closest
-to it, so each face fills its whole cell and the sizes grow strictly larger in 1 px steps, with
-lowercase folding onto uppercase as on 14/15 px). The deterministic host generator holds the artwork
+to it, so each face fills its whole cell and the sizes grow strictly larger in 1 px steps, inheriting
+the compact lowercase of the 14 px face). The deterministic host generator holds the artwork
 and the self checks (metrics, coverage, fallback, unused bits, advance uniformity, monotonic
-widths, the 14 px 2x2 block check, the 16/17/18 px row-enlargement checks and the flash budget):
+widths, the 14 px 2x2 block check, the lowercase-not-folding and compact x-height band checks,
+the 16/17/18 px row-enlargement checks and the flash budget):
 
 ```sh
 python3 -E tools/font_gen/generate_font_sizes.py --in-place \

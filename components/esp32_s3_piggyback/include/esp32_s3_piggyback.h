@@ -78,8 +78,10 @@ esp_err_t tft_ec11_draw_text_font_bold(int x, int y, const char* text, tft_ec11_
 //-- canvas includes room for descenders; the character cell is exactly
 //-- height_px tall, so add your own vertical spacing between lines. The
 //-- same UTF-8/Latin-1 accent folding and the same hollow-box fallback
-//-- glyph as the native faces are used; on the 14 through 18 px faces the
-//-- lowercase letters fold onto uppercase like on the legacy 5x7 face.
+//-- glyph as the native faces are used; all nine faces draw lowercase as
+//-- lowercase (10 through 13 px: authored lowercase with real descenders
+//-- for g j p q y; 14 through 18 px: compact lowercase without
+//-- descenders, kept inside the cell).
 #define TFT_EC11_FONT_MIN_HEIGHT_PX 10
 #define TFT_EC11_FONT_MAX_HEIGHT_PX 18
 
