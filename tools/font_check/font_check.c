@@ -73,7 +73,7 @@ static int glyph_has_ink(const font_face_t* face, unsigned char c)
   return 0;
 }
 
-//-- Pixel-height faces (10..18 px). The face descriptor is private to
+//-- Pixel-height faces (11..20 px). The face descriptor is private to
 //-- esp32_s3_piggyback_font.c; the checker only sees the opaque pointer
 //-- and the accessor functions, exactly like the renderer.
 typedef struct tft_ec11_font_px_face_s tft_ec11_font_px_face_t;
@@ -96,9 +96,9 @@ typedef struct
 //-- pixel-height API, kept independent from the generator so a wrong table
 //-- cannot validate itself. The baseline row is shared by every glyph of
 //-- the face; rows base+1..height-1 are the descent rows.
-static const px_expect_t s_px_expect[] = {{10, 7, 8, 8},    {11, 8, 9, 9},    {12, 9, 10, 10},
-                                          {13, 9, 10, 10},  {14, 10, 12, 11}, {15, 10, 12, 12},
-                                          {16, 10, 12, 13}, {17, 10, 12, 13}, {18, 10, 12, 14}};
+static const px_expect_t s_px_expect[] = {
+    {11, 8, 9, 8},    {12, 9, 10, 9},   {13, 10, 11, 9},  {14, 10, 12, 10}, {15, 11, 13, 11},
+    {16, 11, 13, 12}, {17, 12, 14, 13}, {18, 12, 14, 14}, {19, 13, 15, 15}, {20, 13, 15, 16}};
 
 //-- Glyphs the documented geometry requires: the descender set carries lit
 //-- pixels below the baseline, the x-height group stops at it.
@@ -112,10 +112,10 @@ static int px_row_lit(const tft_ec11_font_px_face_t* face, unsigned char c, int 
 
 static void check_px_faces(int* failures)
 {
-  //-- Bounds: heights outside 10..18 must resolve to no face at all, and
-  //-- must not crash: 9 and 19 are the neighbouring heights, 0 and
+  //-- Bounds: heights outside 11..20 must resolve to no face at all, and
+  //-- must not crash: 10 and 21 are the neighbouring heights, 0 and
   //-- negative values and very large values are the wild inputs.
-  static const int bad_heights[] = {9, 19, 0, -1, -1000000, 1000000};
+  static const int bad_heights[] = {10, 21, 0, -1, -1000000, 1000000};
   for (size_t b = 0; b < sizeof(bad_heights) / sizeof(bad_heights[0]); b++)
   {
     if (tft_ec11_font_px_lookup(bad_heights[b]) != NULL)
@@ -317,46 +317,10 @@ static void check_px_faces(int* failures)
     }
   }
 
-  //-- The 16, 17 and 18 px faces were generated as nearest-neighbour row
-  //-- enlargements of the 14 px face: every row of those faces must equal
-  //-- the 14 px row closest to it, so each glyph fills its whole cell and
-  //-- the sizes grow strictly larger in 1 px steps (the dedicated
-  //-- fallback glyph is a full-height box and is not part of this
-  //-- relation).
-  const tft_ec11_font_px_face_t* face14 = tft_ec11_font_px_lookup(14);
-  if (!face14)
-  {
-    printf("FAIL px: 14 px face missing for the row-enlargement check\n");
-    (*failures)++;
-  }
-  for (int t = 0; t < 3; t++)
-  {
-    int height = 16 + t;
-    const tft_ec11_font_px_face_t* face = tft_ec11_font_px_lookup(height);
-    if (!face || !face14)
-    {
-      printf("FAIL px: %d px face missing for the row-enlargement check\n", height);
-      (*failures)++;
-      continue;
-    }
-    for (int c = 32; c <= 126; c++)
-    {
-      for (int row = 0; row < height; row++)
-      {
-        int source_row = (2 * row * 14 + height) / (2 * height);
-        if (tft_ec11_font_px_row(face, (unsigned char)c, (uint8_t)row) !=
-            tft_ec11_font_px_row(face14, (unsigned char)c, (uint8_t)source_row))
-        {
-          printf("FAIL px %d: glyph 0x%02X row %d is not the enlarged 14 px "
-                 "row %d\n",
-                 height, c, row, source_row);
-          (*failures)++;
-          break;
-        }
-      }
-    }
-    printf("px %d face is a nearest-neighbour row enlargement of the 14 px face\n", height);
-  }
+  //-- All ten pixel-height faces are hand-authored bitmap strikes
+  //-- (fontsChoice.md decision D1, sessions 1-3): the checks above verify
+  //-- the shipping tables against this independent metrics copy; the
+  //-- generator self-checks cover the remaining family rules.
 }
 
 int main(void)
@@ -433,7 +397,7 @@ int main(void)
     }
   }
 
-  printf("\n=== pixel-height faces 10..18 px ===\n");
+  printf("\n=== pixel-height faces 11..20 px ===\n");
   check_px_faces(&failures);
 
   printf("\n%s\n", failures ? "FONT CHECK FAILED"

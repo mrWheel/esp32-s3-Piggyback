@@ -47,7 +47,7 @@ static void menu(uint8_t rotation)
          "X    alle input-events volgen (30 seconden)\n"
          "Y    clipping/no-wrap rechterrand\n"
          "Z    gecombineerde self-test\n"
-         "10   pixelhoogte-tekstapij 10..18 px (standaard 11)\n",
+         "10   pixelhoogte-tekstapij 11..20 px (standaard 11)\n",
          rotation, style.background);
 }
 
@@ -259,7 +259,7 @@ static void draw_font_matrix_overview(void)
   }
 }
 
-//-- Pixel-height text API demo (10..18 px). The demo always draws with a
+//-- Pixel-height text API demo (11..20 px). The demo always draws with a
 //-- high-contrast white-on-black pair so the small counters in 8, e and a
 //-- can be judged fairly, regular versus bold.
 #define PX_SAMPLE_LINE "0123456789 0O 1Il 5S 8B gjpqy ,.:;!? _@"
@@ -268,8 +268,9 @@ static void draw_font_matrix_overview(void)
 //-- the 15 px face, whatever size the sample below it uses.
 #define PX_BROWSER_TITLE_HEIGHT_PX 15
 
-//-- The 14..18 px faces fill their whole cell, so the browser adds its own
-//-- spacing between the title and the character rows and between rows.
+//-- Every pixel-height face fills its whole cell (descenders reach the
+//-- last row), so the browser adds its own spacing between the title and
+//-- the character rows and between rows.
 #define PX_BROWSER_LINE_SPACING_PX 2
 
 static void draw_px_sample(int height_px, bool bold)
@@ -468,7 +469,7 @@ static void px_clipping_demo(int height_px)
 //-- selected pixel height, flowed over as many lines as fit below the
 //-- title, plus the height as a title, on a clean high-contrast
 //-- background.
-static void draw_px_browser_page(int height_px)
+static void draw_px_browser_page(int height_px, int source_index)
 {
   tft_ec11_font_metrics_t metrics;
   if (tft_ec11_get_font_metrics_px(height_px, &metrics) != ESP_OK)
@@ -483,11 +484,27 @@ static void draw_px_browser_page(int height_px)
   int rows_available =
       (screen_height - 4 - PX_BROWSER_TITLE_HEIGHT_PX - PX_BROWSER_LINE_SPACING_PX) /
       ((int)metrics.cell_height_px + PX_BROWSER_LINE_SPACING_PX);
+  int source_count = tft_ec11_font_px_source_count(height_px);
   char title[32];
   char row[96];
 
+  //-- Development candidate review (fontsChoice.md D7): the title shows the
+  //-- active source as S:<n>/<m>; source 1 is the shipping face, higher
+  //-- numbers are the registered review candidates of this height.
+  if (source_index >= source_count)
+  {
+    source_index = 0;
+  }
+  tft_ec11_font_px_select_source(source_index);
   tft_ec11_clear();
-  snprintf(title, sizeof(title), "%d PX", height_px);
+  if (source_count > 1)
+  {
+    snprintf(title, sizeof(title), "%d PX S:%d/%d", height_px, source_index + 1, source_count);
+  }
+  else
+  {
+    snprintf(title, sizeof(title), "%d PX", height_px);
+  }
   tft_ec11_draw_text_px(4, 4, title, PX_BROWSER_TITLE_HEIGHT_PX, background, foreground);
   if (chars_per_row < 1)
   {
@@ -522,15 +539,31 @@ static void draw_px_browser_page(int height_px)
 //-- starts at the smallest pixel height. Every rotary encoder turn moves to
 //-- the next size (turning the other way goes to the previous one); after
 //-- the largest height it wraps back to the smallest and vice versa. The
-//-- encoder button ends the browser and returns to the text menu.
+//-- encoder button steps through the registered sources of the current
+//-- height (development candidate review, fontsChoice.md D7): source 1 is
+//-- the shipping face, higher numbers are the review candidates; after the
+//-- last source the button ends the browser and returns to the text menu.
 static void px_size_browser(void)
 {
   int height_px = TFT_EC11_FONT_MIN_HEIGHT_PX;
+  int source_index = 0;
+  int source_count = tft_ec11_font_px_source_count(height_px);
 
-  puts("Encoder doorloopt de pixelgroottes 10..18 px (na de grootste terug naar de "
-       "kleinste); encoderknop = terug naar het tekstmenu.");
-  draw_px_browser_page(height_px);
-  printf("Pixelhoogte: %d px\n", height_px);
+  puts("Encoder doorloopt de pixelgroottes 11..20 px (na de grootste terug naar de "
+       "kleinste); encoderknop = één stap naar de volgende bron, na de laatste bron "
+       "terug naar het tekstmenu.");
+  //-- One physical button press queues two events (press + release), and
+  //-- presses made while a serial menu owned the console are still queued.
+  //-- Drop everything that is pending so the browser only reacts to fresh
+  //-- input, and act on the press edge only: one click = one source step.
+  {
+    tft_ec11_event_t stale;
+    while (tft_ec11_get_event(&stale, 0))
+    {
+    }
+  }
+  draw_px_browser_page(height_px, source_index);
+  printf("Pixelhoogte: %d px (bron %d/%d)\n", height_px, source_index + 1, source_count);
 
   while (true)
   {
@@ -539,8 +572,22 @@ static void px_size_browser(void)
     {
       continue;
     }
-    if (event.type == TFT_EC11_EVENT_ENCODER_BUTTON)
+    if (event.type == TFT_EC11_EVENT_ENCODER_BUTTON && event.press == TFT_EC11_PRESS_DOWN)
     {
+      source_index++;
+      if (source_index < source_count)
+      {
+        draw_px_browser_page(height_px, source_index);
+        printf("Pixelhoogte: %d px (bron %d/%d)\n", height_px, source_index + 1, source_count);
+        continue;
+      }
+      //-- Leave the browser with the shipping face selected again so the
+      //-- other demos keep using the production layout. The screen keeps
+      //-- the last page as a reference, so add an on-screen hint that the
+      //-- keyboard (pc console) owns the selection again.
+      tft_ec11_font_px_select_source(0);
+      tft_ec11_draw_text_px(4, 4, "TERUG NAAR TEKSTMENU - KEUZE OP DE PC",
+                            PX_BROWSER_TITLE_HEIGHT_PX, TFT_EC11_BLACK, TFT_EC11_WHITE);
       printf("Pixelgrootte %d px; terug naar het tekstmenu\n", height_px);
       return;
     }
@@ -557,13 +604,16 @@ static void px_size_browser(void)
     {
       height_px = TFT_EC11_FONT_MAX_HEIGHT_PX;
     }
-    draw_px_browser_page(height_px);
-    printf("Pixelhoogte: %d px\n", height_px);
+    //-- A new height always starts at the shipping source again.
+    source_index = 0;
+    source_count = tft_ec11_font_px_source_count(height_px);
+    draw_px_browser_page(height_px, source_index);
+    printf("Pixelhoogte: %d px (bron %d/%d)\n", height_px, source_index + 1, source_count);
   }
 }
 
 //-- Height selector for the pixel-height API: defaults to 11 px (the
-//-- recommended starting size) and cycles 10 -> 18 -> 10 in order.
+//-- recommended starting size) and cycles 11 -> 20 -> 11 in order.
 static void px_height_menu(void)
 {
   static int px_height = 11;
@@ -574,7 +624,7 @@ static void px_height_menu(void)
     tft_ec11_font_metrics_t metrics;
     bool metrics_ok = (tft_ec11_get_font_metrics_px(px_height, &metrics) == ESP_OK);
     printf("\n=== PIXELHOOGTE TEKENAPI %d..%d px (huidig %d px) ===\n"
-           "1  pixelhoogte volgende (10..18, standaard 11)\n"
+           "1  pixelhoogte volgende (11..20, standaard 11)\n"
            "2  volledige ASCII-proef normaal\n"
            "3  volledige ASCII-proef VET\n"
            "4  vergelijkingsregels + referentieblokken (celhoogte-control)\n"
@@ -688,7 +738,7 @@ static void text_settings_menu(bool start_with_px_browser)
            "6  enter text\n"
            "7  show selected settings\n"
            "8  return to main menu\n"
-           "9  pixelgrootte-browser 10..18 px (draai aan de encoder, encoderknop = terug)\n",
+           "9  pixelgrootte-browser 11..20 px (draai = hoogte, knop = bron wisselen)\n",
            background_names[background_index], style.font_scale, text_color_names[text_color_index],
            text_x, text_y);
     write(STDOUT_FILENO, "Text choice => ", 15);

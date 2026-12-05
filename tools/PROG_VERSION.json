@@ -1,6 +1,6 @@
 {
   "major": 1,
   "minor": 6,
-  "patch": 2,
+  "patch": 3,
   "versionFile": "components/esp32_s3_piggyback/esp32_s3_piggyback.c"
 }

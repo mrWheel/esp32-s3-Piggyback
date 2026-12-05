@@ -101,19 +101,19 @@ extern "C"
 
 //-- Pixel-height text API (independent of the enum faces above). The
 //-- requested height is the number of rows of the glyph canvas in physical
-//-- TFT pixels, 10 through 18 px inclusive; 11 px is the recommended default
+//-- TFT pixels, 11 through 20 px inclusive; 11 px is the recommended default
 //-- size. Every character of one face shares its baseline, canvas height
 //-- and monospaced advance (the advance includes the spacing columns). The
 //-- canvas includes room for descenders; the character cell is exactly
 //-- height_px tall, so add your own vertical spacing between lines. The
 //-- same UTF-8/Latin-1 accent folding and the same hollow-box fallback
-//-- glyph as the native faces are used; all nine faces draw lowercase as
+//-- glyph as the native faces are used; all ten faces draw lowercase as
 //-- lowercase with real descenders: g j p q y and , ; reach below the
 //-- shared baseline on every face (the baseline sits at row ascent - 1,
 //-- the descent rows lie below it; the underscore also uses the descent
-//-- rows on the 14 through 18 px faces).
-#define TFT_EC11_FONT_MIN_HEIGHT_PX 10
-#define TFT_EC11_FONT_MAX_HEIGHT_PX 18
+//-- rows on the 12 through 20 px faces).
+#define TFT_EC11_FONT_MIN_HEIGHT_PX 11
+#define TFT_EC11_FONT_MAX_HEIGHT_PX 20
 
   typedef struct
   {
@@ -157,6 +157,17 @@ extern "C"
   //-- keeps the plain rendering.
   esp_err_t tft_ec11_draw_text_px_bold(int x, int y, const char* text, int height_px,
                                        uint16_t background, uint16_t foreground, bool bold);
+
+  //-- Development support for the on-screen pixel-size browser (fontsChoice.md
+  //-- decision D7, candidate review). tft_ec11_font_px_source_count() reports
+  //-- how many drawing sources a height offers right now (1 = only the
+  //-- shipping face); tft_ec11_font_px_select_source() chooses the source used
+  //-- by the next tft_ec11_draw_text_px()/_bold() calls (0 = shipping face,
+  //-- the default; a source that is not registered falls back to 0). These
+  //-- calls are inert once every height carries exactly one face again: the
+  //-- released component ships one table per height.
+  int tft_ec11_font_px_source_count(int height_px);
+  void tft_ec11_font_px_select_source(int source_index);
 
   esp_err_t tft_ec11_inputs_start(size_t queue_length);
   void tft_ec11_inputs_stop(void);

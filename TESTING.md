@@ -1,4 +1,4 @@
-fileVersion: [6] - 03-12-2026 - 18:58
+fileVersion: [7] - 05-12-2026 - 11:31
 
 # Hardware feedback checklist
 
@@ -22,24 +22,29 @@ Build `examples/basic/testProgram`, open the 115200-baud monitor, enter a letter
   `FONT CHECK OK`).
 - Pixel-size browser (text-settings option `9`): from the `J` submenu press `9` Enter. The
   screen must clear and show every printable ASCII character (32..126) at the smallest pixel
-  height (10 px), flowed over as many lines as fit below the title with a 2 px gap between the
-  title and the rows and between the rows (the 14..18 px faces fill their whole cell, so the
-  browser adds its own line spacing), with a `10 PX` title (the
+  height (11 px), flowed over as many lines as fit below the title with a 2 px gap between the
+  title and the rows and between the rows (the faces fill their whole cell, so the
+  browser adds its own line spacing), with a `11 PX` title (the
   size label on top is always drawn with the 15 px face). Turn the
   rotary encoder: every turn redraws the characters one pixel size larger (turning the other way
-  one smaller); after 18 px it must wrap back to 10 px and vice versa, and the monitor must
-  log the new height. Press the encoder button to return to the text menu.
-- Pixel-height text API (heights 10..18 px): from the main menu enter `10` Enter to open the
+  one smaller); after 20 px it must wrap back to 11 px and vice versa, and the monitor must
+  log the new height. While a height registers more than one drawing source (development
+  candidate review, fontsChoice.md decision D7) the title gains an `S:<n>/<m>` source
+  indicator and the encoder button steps through the sources of the current height (source 1
+  is the shipping face, shown first); pressing the button on the last source ends the browser.
+  In the released state every height carries exactly one source, so the first button press
+  returns to the text menu.
+- Pixel-height text API (heights 11..20 px): from the main menu enter `10` Enter to open the
   pixel-height submenu (current height defaults to `11 px`, the recommended starting size).
-  Acceptance per height - press `1` Enter to cycle 10 -> 11 -> ... -> 18 -> 10, and at every height
+  Acceptance per height - press `1` Enter to cycle 11 -> 12 -> ... -> 20 -> 11, and at every height
   check:
-  1. The metrics line reports the documented advance (10:8, 11:9, 12:10, 13:10, 14:12, 15:12,
-     16:12, 17:12, 18:12 px) and cell height equal to the selected height.
+  1. The metrics line reports the documented advance (11:9, 12:10, 13:11, 14:12, 15:13,
+     16:13, 17:14, 18:14, 19:15, 20:15 px) and cell height equal to the selected height.
   2. `2` Enter pages through the complete printable ASCII sample (32..126 plus the legibility
      line) in regular weight: every glyph visible, nothing clipped, uniform advance, stable
-     baselines, `g j p q y , ;` descending below the baseline on 10..13 px, lowercase drawn
-     as lowercase on 14..18 px (compact design: `g j p q y` end on the baseline, no
-     descenders), unknown bytes as hollow boxes.
+     baselines, lowercase drawn as lowercase on every face, `g j p q y , ;` descending below
+     the baseline and reaching the last descent row on every face (the underscore sits in the
+     descent rows on the 12..20 px faces), unknown bytes as hollow boxes.
   3. `3` Enter repeats the sample in bold: strokes read one pixel heavier without merging the
      small counters in `8`, `e` and `a` (compare regular versus bold at normal viewing distance;
      record any size-specific design adjustment).
@@ -53,7 +58,7 @@ Build `examples/basic/testProgram`, open the 115200-baud monitor, enter a letter
      fully-offscreen draw (must report INVALID_ARG) and a partially left-offscreen draw (must
      clip). Check screen edges in both rotations (rotation via `H` Enter from the main menu).
   Hardware items above are PENDING until reviewed on the actual ST7789 at normal viewing
-  distance. Data-level coverage for all nine heights is provable without hardware via the host
+  distance. Data-level coverage for all ten heights is provable without hardware via the host
   check `tools/font_check/font_check.c` (must report `FONT CHECK OK`), and the bitmap artwork
   via the generated contact sheets `tools/font_gen/out/contact_<nn>px.png`.
 - Input tests: compare monitor event type, signed step count, and measured press duration.

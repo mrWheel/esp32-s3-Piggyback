@@ -1,4 +1,4 @@
-fileVersion: [6] - 04-12-2026 - 11:53
+fileVersion: [7] - 05-12-2026 - 11:31
 
 # esp32_s3_piggyback
 
@@ -107,12 +107,14 @@ The `font_scale` (1-3) of `tft_ec11_set_text_style()` and `tft_ec11_draw_text_st
 integer-scales the 5x7 face. To get sizes in between without stretched strokes, use
 `tft_ec11_draw_text_font()` with `TFT_EC11_FONT_8x12` or larger instead.
 
-## Pixel-height text (10-18 px)
+## Pixel-height text (11-20 px)
 
 Beside the three native faces there is a **pixel-height text API**: you ask for an integer
 glyph-canvas height in physical TFT pixels and the component picks the matching bitmap strike.
-Supported heights are **10 through 18 px inclusive**; **11 px is the recommended starting size**
-(50% above the reviewed 5x7 design). Every character of one face shares its baseline, canvas
+Supported heights are **11 through 20 px inclusive**; **11 px is the recommended starting size**
+(50% above the reviewed 5x7 design). The 10 px face of earlier revisions was dropped as
+unreadable (fontsChoice.md decision D4): asking for `height_px == 10` returns
+`ESP_ERR_INVALID_ARG`. Every character of one face shares its baseline, canvas
 height and monospaced advance; the advance includes the spacing columns and the cell height is
 exactly the requested height (add your own line spacing). The cell splits into `ascent_px`
 rows (from the top of the cell through the baseline row, so the baseline sits at row
@@ -121,15 +123,16 @@ cell_height_px`.
 
 | Height (px) | Bitmap width (px) | Monospaced advance (px) |
 | ---: | ---: | ---: |
-| 10 | 7 | 8 |
 | 11 (recommended) | 8 | 9 |
 | 12 | 9 | 10 |
-| 13 | 9 | 10 |
+| 13 | 10 | 11 |
 | 14 | 10 | 12 |
-| 15 | 10 | 12 |
-| 16 | 10 | 12 |
-| 17 | 10 | 12 |
-| 18 | 10 | 12 |
+| 15 | 11 | 13 |
+| 16 | 11 | 13 |
+| 17 | 12 | 14 |
+| 18 | 12 | 14 |
+| 19 | 13 | 15 |
+| 20 | 13 | 15 |
 
 ```c
 tft_ec11_font_metrics_t metrics;
@@ -143,7 +146,7 @@ if (err == ESP_OK)
 
 - `tft_ec11_get_font_metrics_px()` returns the monospaced advance, the cell height and the
   vertical metrics (`ascent_px`, `descent_px`, see above) and works before `tft_ec11_init()`.
-  Unsupported heights (outside 10..18), null pointers and an empty
+  Unsupported heights (outside 11..20), null pointers and an empty
   string return `ESP_ERR_INVALID_ARG` (same empty-string convention as the other native text
   entry points) before any LCD transfer.
 - `tft_ec11_draw_text_px()` delegates to `tft_ec11_draw_text_px_bold()` with `bold = false`.
@@ -160,31 +163,24 @@ if (err == ESP_OK)
   are propagated.
 - Coverage and decoding are identical to the native faces: printable ASCII 32..126, UTF-8
   accented Latin-1 letters folded onto their base glyph, unknown bytes as the dedicated
-  hollow-box fallback glyph. All nine faces draw lowercase as lowercase with real descenders:
+  hollow-box fallback glyph. All ten faces draw lowercase as lowercase with real descenders:
   g j p q y and , ; carry lit pixels in the descent rows below the shared baseline on every
-  face (the underscore also sits in the descent rows on the 14 through 18 px faces), while
+  face (the underscore also sits in the descent rows on the 12 through 20 px faces), while
   m n o e s x stop at the baseline.
 
 ### Face provenance and regeneration
 
-All nine pixel-height faces are **original bitmap strikes authored for this component** (no
-licensed outline font is rasterized, so no Reserved Font Name or license text applies). The
-14 px face repartitions the reviewed 5x7 design into a six-row cap band plus one dedicated
-descender row (every lit band pixel is still a solid 2x2 block and the one-column spacing of
-the source is still two columns; digits and uppercase letters are the reviewed strikes with one
-redundant band row dropped, lowercase letters are re-drawn at x-height inside the same band,
-and g j p q y , ; _ carry ink in the descender row), the 15 px face adds one deliberate blank
-top row to that grid, the 13 px
-face deepens the descender tails of the 12 px strike with one extra row, the 10-12 px faces are
-hand-authored with two-pixel stems where the glyph has room, and the 16/17/18 px faces are
-nearest-neighbour row enlargements of the 14 px face (every output row is the 14 px row closest
-to it, so each face fills its whole cell and the sizes grow strictly larger in 1 px steps, inheriting
-the descender rows of the 14 px face). The deterministic host generator holds the artwork
+All ten pixel-height faces are **original bitmap strikes authored for this component** (no
+licensed outline font is rasterized, so no Reserved Font Name or license text applies). Every
+face is a real strike authored for exactly its own pixel grid in one shared design language
+(1 px strokes at 11..13 px, 2 px strokes from 14 px up, digits and uppercase letters on one
+shared baseline per face, real lowercase with descender tails for g j p q y , ;); the family
+contains no nearest-neighbour row enlargements and no 2x doubling of a smaller design. The
+deterministic host generator holds the artwork
 and the self checks (metrics, coverage, fallback, unused bits, advance uniformity, monotonic
-widths, the 14 px 2x2 block check, the shared-baseline checks (digits/uppercase touch the
-baseline, the descender set has ink on every descent row, the x-height letters stop at the
-baseline), the lowercase-not-folding and x-height band checks,
-the 16/17/18 px row-enlargement checks and the flash budget):
+widths, the shared-baseline checks (digits/uppercase touch the baseline, the descender set has
+ink on every descent row, the x-height letters stop at the
+baseline), the lowercase-not-folding and x-height band checks and the flash budget):
 
 ```sh
 python3 -E tools/font_gen/generate_font_sizes.py --in-place \
@@ -197,9 +193,9 @@ cc -I components/esp32_s3_piggyback/include -o font_check \
 The generated `static const` tables (96 entries per face: 95 printable ASCII + fallback) live
 between the `BEGIN/END GENERATED-PX-TABLES` markers in `esp32_s3_piggyback_font.c` and are
 linked into `.rodata` (flash only - no PSRAM, internal RAM or heap). Budgeted bitmap data:
-21,945 bytes of glyph rows + 231 bytes of dedicated fallback glyphs = 22,176 bytes; the link
-map measures exactly 0x3c0+0x420+0x900+0x9c0+0xa80+0xb40+0xc00+0xcc0+0xd80 = 22,176 bytes plus
-a 72-byte descriptor table. Contact sheets for 1:1 and enlarged review are in
+28,405 bytes of glyph rows + 299 bytes of dedicated fallback glyphs = 28,704 bytes (11 px at
+1 byte per row, 12..20 px at 2 bytes), plus the private descriptor table. Contact sheets for
+1:1 and enlarged review are in
 `tools/font_gen/out/` (regenerate with the command above).
 
 ## API Reference
@@ -381,7 +377,7 @@ All three faces cover printable ASCII 32..126; their `static const` tables live 
 `esp32_s3_piggyback_font.c` and are verified by the host check `tools/font_check/font_check.c`.
 The legacy `font_scale` API (`tft_ec11_set_text_style`, `tft_ec11_draw_text_styled`) keeps working
 unchanged and only ever scales the 5x7 face; use `tft_ec11_draw_text_font()` to get intermediate
-sizes without stretching, or the pixel-height API (10-18 px) for exact heights.
+sizes without stretching, or the pixel-height API (11-20 px) for exact heights.
 
 ```c
 // 6x8 face: 5x7 glyphs in a 6x8 cell
@@ -397,7 +393,7 @@ tft_ec11_draw_text_font(10, 60, "Temp 21.5 C", TFT_EC11_FONT_9x16, TFT_EC11_BLAC
 #### `esp_err_t tft_ec11_get_font_metrics_px(int height_px, tft_ec11_font_metrics_t *metrics)`
 
 Returns the monospaced `advance_px` and `cell_height_px` of one supported pixel height
-(10..18 px, see "Pixel-height text" above). Works before `tft_ec11_init()`. Returns
+(11..20 px, see "Pixel-height text" above). Works before `tft_ec11_init()`. Returns
 `ESP_ERR_INVALID_ARG` for an unsupported height or a null `metrics` pointer.
 
 ```c
@@ -409,7 +405,7 @@ if (tft_ec11_get_font_metrics_px(11, &metrics) == ESP_OK) {
 
 #### `esp_err_t tft_ec11_draw_text_px(int x, int y, const char *text, int height_px, uint16_t background, uint16_t foreground)`
 
-Draws `text` with the bitmap strike of the requested pixel height (10..18 px). `x, y` is the
+Draws `text` with the bitmap strike of the requested pixel height (11..20 px). `x, y` is the
 top-left corner of the first cell; the draw clears exactly its own cells (decoded character
 count × advance) with `background` first, then paints the lit glyph pixels with `foreground`.
 Delegates to `tft_ec11_draw_text_px_bold()` with `bold = false`. Unsupported heights, null

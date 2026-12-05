@@ -15,13 +15,13 @@
 //-- Library version. Kept in exactly one place; the version travels with the
 //-- source file headers (Date/Build) and with idf_component.yml. Callers read
 //-- it through piggyBackVersion().
-static const char* PROG_VERSION = "v1.6.2";
+static const char* PROG_VERSION = "v1.6.3";
 
 uint8_t tft_ec11_font_row(unsigned char c, uint8_t row);
 uint8_t tft_ec11_font_medium_row(unsigned char c, uint8_t row);
 uint8_t tft_ec11_font_large_row(unsigned char c, uint8_t row);
 
-//-- Pixel-height faces (10..18 px): the face descriptor stays private to
+//-- Pixel-height faces (11..20 px): the face descriptor stays private to
 //-- esp32_s3_piggyback_font.c, the renderer only handles the opaque
 //-- pointer returned by tft_ec11_font_px_lookup().
 typedef struct tft_ec11_font_px_face_s tft_ec11_font_px_face_t;
