@@ -1,6 +1,6 @@
 # ESP32-S3 Piggyback board: 8 MiB flash (module ESP32-S3-WROOM-1-N8R8).
-# Two OTA app slots sized for the FreeType component plus embedded
-# DejaVu Sans Mono Regular/Bold assets. The 'fonts' LittleFS partition is
+# Two OTA app slots sized for the FreeType component plus the embedded
+# DejaVu Sans Mono asset. The 'fonts' LittleFS partition is
 # provisioned with the VFS-served font assets at flash time; 'storage'
 # remains available for application data.
 # Name,     Type, SubType,  Offset,   Size,     Flags

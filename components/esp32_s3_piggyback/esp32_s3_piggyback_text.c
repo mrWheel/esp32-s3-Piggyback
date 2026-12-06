@@ -1,13 +1,13 @@
 //-- FreeType text engine for the ESP32-S3 Piggyback component.
 //--
-//-- One FreeType library instance owns the Regular and Bold faces (DejaVu
-//-- Sans Mono by default, flash-embedded or opened from a mounted VFS
-//-- path). Every public text entry point of the component routes through
-//-- this engine. The public size is the exact cell height in physical TFT
-//-- pixels: for each style and height the engine calibrates the largest
-//-- hinted pixel size whose rendered ink (accents, descenders and the
-//-- fallback glyph included) fits the cell, records the baseline placement
-//-- and the shared monospaced advance, and reuses that mapping for drawing.
+//-- One FreeType library instance owns the Regular face (DejaVu Sans Mono
+//-- by default, flash-embedded or opened from a mounted VFS path). Every
+//-- public text entry point of the component routes through this engine.
+//-- The public size is the exact cell height in physical TFT pixels: for
+//-- each height the engine calibrates the largest hinted pixel size whose
+//-- rendered ink (accents, descenders and the fallback glyph included) fits
+//-- the cell, records the baseline placement and the monospaced advance,
+//-- and reuses that mapping for drawing.
 //-- Glyphs are rasterised hinted monochrome (FT_LOAD_TARGET_MONO and
 //-- FT_RENDER_MODE_MONO) and painted as opaque RGB565 through the shared
 //-- chunked DMA transfer path.
@@ -24,8 +24,6 @@
 //-- they stay valid for the whole face lifetime.
 extern const uint8_t tft_font_embed_regular_start[] asm("_binary_dejavu_sans_mono_regular_start");
 extern const uint8_t tft_font_embed_regular_end[] asm("_binary_dejavu_sans_mono_regular_end");
-extern const uint8_t tft_font_embed_bold_start[] asm("_binary_dejavu_sans_mono_bold_start");
-extern const uint8_t tft_font_embed_bold_end[] asm("_binary_dejavu_sans_mono_bold_end");
 #endif
 
 //-- Lowest pixel size the calibration search tries; below it the declared
@@ -201,12 +199,10 @@ static esp_err_t ensure_context(void)
 }
 
 #if CONFIG_TFT_EC11_FONT_EMBED
-static esp_err_t open_embedded_face(int style, FT_Face* out)
+static esp_err_t open_embedded_face(FT_Face* out)
 {
-  const uint8_t* start = (style == TFT_EC11_FONT_STYLE_BOLD) ? tft_font_embed_bold_start
-                                                             : tft_font_embed_regular_start;
-  const uint8_t* end =
-      (style == TFT_EC11_FONT_STYLE_BOLD) ? tft_font_embed_bold_end : tft_font_embed_regular_end;
+  const uint8_t* start = tft_font_embed_regular_start;
+  const uint8_t* end = tft_font_embed_regular_end;
   long length = (long)(end - start);
   if (length <= 0)
   {
@@ -253,11 +249,10 @@ static esp_err_t open_face(int style, FT_Face* out)
   }
 #if CONFIG_TFT_EC11_FONT_EMBED
   //-- A missing, corrupt or incompatible file falls back to the embedded
-  //-- face of the same style. Nothing ever falls back across styles: a
-  //-- requested Bold face is never served by Regular.
+  //-- face.
   if (err != 0)
   {
-    esp_err_t e = open_embedded_face(style, &face);
+    esp_err_t e = open_embedded_face(&face);
     if (e != ESP_OK)
     {
       PIGGY_LOGE("font: style %d has no readable asset (embedded fallback did not open)", style);
@@ -332,7 +327,7 @@ static bool load_glyph(FT_Face face, uint32_t cp, FT_Bitmap* out_bits, int* out_
 //-- Calibrate (and cache) the size mapping of one style for an exact cell
 //-- height. fixed_advance_px > 0 is the legacy compatibility mode: the
 //-- mapping must fit that established advance. With 0 the engine derives the
-//-- natural advance (kept shared across styles by the caller).
+//-- natural advance.
 static esp_err_t calibrate(int style, int cell_height_px, int fixed_advance_px,
                            const text_size_entry_t** out)
 {
@@ -476,28 +471,18 @@ static esp_err_t calibrate(int style, int cell_height_px, int fixed_advance_px,
 }
 
 //-- Size mapping of a pixel height for the public API: the requested style
-//-- must calibrate, the other style is calibrated best-effort so the cell
-//-- advance is the same for both (switching styles keeps tables aligned).
+//-- calibrates and its natural advance is the reported advance.
 static esp_err_t layout_auto(int style, int cell_height_px, const text_size_entry_t** out,
                              int* advance_out)
 {
-  int other = (style == TFT_EC11_FONT_STYLE_REGULAR) ? TFT_EC11_FONT_STYLE_BOLD
-                                                     : TFT_EC11_FONT_STYLE_REGULAR;
-  const text_size_entry_t* other_entry = NULL;
-  (void)calibrate(other, cell_height_px, 0, &other_entry);
   const text_size_entry_t* entry = NULL;
   esp_err_t e = calibrate(style, cell_height_px, 0, &entry);
   if (e != ESP_OK)
   {
     return e;
   }
-  int advance = entry->advance;
-  if (other_entry && other_entry->advance > advance)
-  {
-    advance = other_entry->advance;
-  }
   *out = entry;
-  *advance_out = advance;
+  *advance_out = entry->advance;
   return ESP_OK;
 }
 

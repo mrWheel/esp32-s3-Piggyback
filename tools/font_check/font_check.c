@@ -12,8 +12,8 @@
 //--   ./font_check [assets-directory]
 //--   ./font_check -dump <height> [assets-directory]  ASCII-art review
 //--   ./font_check -metrics [assets-directory]        metrics table (README)
-//-- The assets directory must contain DejaVuSansMono.ttf and
-//-- DejaVuSansMono-Bold.ttf (default: components/esp32_s3_piggyback/assets).
+//-- The assets directory must contain DejaVuSansMono.ttf
+//-- (default: components/esp32_s3_piggyback/assets).
 //-- Exits with status 1 when any check fails, so it can also be used in CI.
 //--
 //-- The checker compiles the engine together with in-memory panel stubs that
@@ -243,35 +243,27 @@ static int ink_of(const char* text, int height_px, tft_ec11_font_style_t style)
 static bool configure_embedded_sources(const char* assets_dir)
 {
   char path[512];
-  size_t reg_len = 0, bold_len = 0;
+  size_t reg_len = 0;
   uint8_t* reg = NULL;
-  uint8_t* bold = NULL;
   bool ok = false;
-  tft_ec11_font_source_t src_reg, src_bold;
+  tft_ec11_font_source_t src_reg;
 
   snprintf(path, sizeof(path), "%s/DejaVuSansMono.ttf", assets_dir);
   reg = read_file(path, &reg_len);
-  snprintf(path, sizeof(path), "%s/DejaVuSansMono-Bold.ttf", assets_dir);
-  bold = read_file(path, &bold_len);
-  if (!reg || !bold)
+  if (!reg)
   {
-    fprintf(stderr, "cannot read the DejaVu Sans Mono assets from '%s'\n", assets_dir);
+    fprintf(stderr, "cannot read the DejaVu Sans Mono asset from '%s'\n", assets_dir);
     goto done;
   }
   memset(&src_reg, 0, sizeof(src_reg));
-  memset(&src_bold, 0, sizeof(src_bold));
   src_reg.memory_bytes = reg;
   src_reg.memory_length = reg_len;
-  src_bold.memory_bytes = bold;
-  src_bold.memory_length = bold_len;
-  ok = (piggy_text_set_source(TFT_EC11_FONT_STYLE_REGULAR, &src_reg) == ESP_OK) &&
-       (piggy_text_set_source(TFT_EC11_FONT_STYLE_BOLD, &src_bold) == ESP_OK);
+  ok = (piggy_text_set_source(TFT_EC11_FONT_STYLE_REGULAR, &src_reg) == ESP_OK);
 done:
   (void)reg;
-  (void)bold;
-  //-- The face lifetime borrows these buffers; keep them allocated for the
-  //-- whole process (the public contract requires the memory source to stay
-  //-- valid until the face is closed).
+  //-- The face lifetime borrows this buffer; keep it allocated for the whole
+  //-- process (the public contract requires the memory source to stay valid
+  //-- until the face is closed).
   return ok;
 }
 
@@ -283,26 +275,22 @@ static int dump_sizes(int height_px, const char* assets_dir)
     return 2;
   }
   const char* line = "0O1Il5S gjpqy ,.;_ AaZz";
-  for (int bold = 0; bold < 2; bold++)
+  canvas_clear();
+  if (draw_one(line, height_px, TFT_EC11_FONT_STYLE_REGULAR, 0, 0) != ESP_OK)
   {
-    tft_ec11_font_style_t style = bold ? TFT_EC11_FONT_STYLE_BOLD : TFT_EC11_FONT_STYLE_REGULAR;
-    canvas_clear();
-    if (draw_one(line, height_px, style, 0, 0) != ESP_OK)
+    printf("draw failed for %d px regular\n", height_px);
+    return 1;
+  }
+  printf("--- %d px regular : \"%s\"\n", height_px, line);
+  for (int y = 0; y < height_px; y++)
+  {
+    putchar('|');
+    for (int x = 0; x < 21 * 16 && x < SCR_W; x++)
     {
-      printf("draw failed for %d px %s\n", height_px, bold ? "BOLD" : "regular");
-      return 1;
+      putchar(s_canvas[y * SCR_W + x] == COLOR_FG ? '#' : '.');
     }
-    printf("--- %d px %s : \"%s\"\n", height_px, bold ? "BOLD" : "regular", line);
-    for (int y = 0; y < height_px; y++)
-    {
-      putchar('|');
-      for (int x = 0; x < 21 * 16 && x < SCR_W; x++)
-      {
-        putchar(s_canvas[y * SCR_W + x] == COLOR_FG ? '#' : '.');
-      }
-      putchar('|');
-      putchar('\n');
-    }
+    putchar('|');
+    putchar('\n');
   }
   return 0;
 }
@@ -364,33 +352,31 @@ int main(int argc, char** argv)
     tft_ec11_font_source_t bad;
     memset(&bad, 0, sizeof(bad));
     bad.vfs_path = "/no/such/font.ttf";
-    check(piggy_text_set_source(TFT_EC11_FONT_STYLE_BOLD, &bad) == ESP_ERR_NOT_FOUND,
+    check(piggy_text_set_source(TFT_EC11_FONT_STYLE_REGULAR, &bad) == ESP_ERR_NOT_FOUND,
           "missing file source reports ESP_ERR_NOT_FOUND (no embedded build)");
     canvas_clear();
-    check(ink_of("08", CHECK_HEIGHT_PX, TFT_EC11_FONT_STYLE_BOLD) > 0,
-          "Bold still draws after failed reconfiguration");
-    check(piggy_text_metrics(CHECK_HEIGHT_PX, TFT_EC11_FONT_STYLE_BOLD, NULL) ==
+    check(ink_of("08", CHECK_HEIGHT_PX, TFT_EC11_FONT_STYLE_REGULAR) > 0,
+          "drawing still works after failed reconfiguration");
+    check(piggy_text_metrics(CHECK_HEIGHT_PX, TFT_EC11_FONT_STYLE_REGULAR, NULL) ==
               ESP_ERR_INVALID_ARG,
           "null metrics pointer rejected");
   }
 
-  //-- Public metrics for every exposed height and style.
+  //-- Public metrics for every exposed height.
   {
     static const int heights[] = TFT_EC11_FONT_HEIGHTS_PX;
     for (size_t hs = 0; hs < sizeof(heights) / sizeof(heights[0]); hs++)
     {
       int h = heights[hs];
-      tft_ec11_font_metrics_t reg, bold;
+      tft_ec11_font_metrics_t reg;
       esp_err_t er = piggy_text_metrics(h, TFT_EC11_FONT_STYLE_REGULAR, &reg);
-      esp_err_t eb = piggy_text_metrics(h, TFT_EC11_FONT_STYLE_BOLD, &bold);
-      check(er == ESP_OK && eb == ESP_OK, "metrics calibrate for every exposed height and style");
-      if (er != ESP_OK || eb != ESP_OK)
+      check(er == ESP_OK, "metrics calibrate for every exposed height");
+      if (er != ESP_OK)
       {
         continue;
       }
       checkf(reg.cell_height_px == h, "height %d: cell is exactly height_px", h);
       checkf(reg.ascent_px + reg.descent_px == h, "height %d: ascent + descent == cell", h);
-      checkf(reg.advance_px == bold.advance_px, "height %d: advance shared across styles", h);
       checkf(reg.advance_px >= 4 && reg.advance_px <= 127 && reg.ascent_px >= 3,
              "height %d: advance/ascent sane", h);
     }
@@ -524,27 +510,6 @@ int main(int argc, char** argv)
     }
   }
 
-  //-- Bold uses the real Bold face and never fewer lit pixels.
-  {
-    static const int heights[] = TFT_EC11_FONT_HEIGHTS_PX;
-    bool bold_ok = true;
-    for (size_t hs = 0; hs < sizeof(heights) / sizeof(heights[0]); hs++)
-    {
-      int h = heights[hs];
-      int reg_ink = ink_of("0O8%", h, TFT_EC11_FONT_STYLE_REGULAR);
-      int bold_ink = ink_of("0O8%", h, TFT_EC11_FONT_STYLE_BOLD);
-      if (reg_ink <= 0 || bold_ink < reg_ink)
-      {
-        checkf(false, "bold ink >= regular ink at %d px (%d vs %d)", h, bold_ink, reg_ink);
-        bold_ok = false;
-      }
-    }
-    if (bold_ok)
-    {
-      check(true, "Bold face renders at least as heavy as Regular at every checked height");
-    }
-  }
-
   //-- Exact background extent of a px draw (clear == slots x advance, cell tall).
   {
     tft_ec11_font_metrics_t m;
@@ -611,15 +576,8 @@ int main(int argc, char** argv)
       {
         scale_ok = false;
       }
-      e = piggy_text_draw(0, 0, "ABC", 3, 8 * z, 6 * z, TFT_EC11_FONT_STYLE_BOLD, COLOR_BG,
-                          COLOR_FG);
-      if (e != ESP_OK)
-      {
-        checkf(false, "legacy scale %d bold maps to the Bold face", z);
-        scale_ok = false;
-      }
     }
-    check(scale_ok, "legacy scales 1..3 render in both styles without a scale-proportional "
+    check(scale_ok, "legacy scales 1..3 render without a scale-proportional "
                     "buffer (chunk buffer stays 320 x 16)");
     check(piggy_text_draw(0, 0, "A", 1, 8 * 6, 6 * 6, TFT_EC11_FONT_STYLE_REGULAR, COLOR_BG,
                           COLOR_FG) == ESP_ERR_INVALID_ARG,

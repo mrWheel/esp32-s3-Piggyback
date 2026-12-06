@@ -1,5 +1,5 @@
 <!--
-fileVersion: [12] - 06-12-26 - 11:48
+fileVersion: [13] - 06-12-26 - 16:10
 -->
 # Hardware feedback checklist
 
@@ -57,37 +57,33 @@ startup default, 4 SD card, 5 other); `9` always returns to the main menu.
   every height check:
   1. The metrics line reports the documented advance (16:11, 17:11, 18:10, 19:11, 20:12, 22:12,
      24:14, 26:15, 30:17 px) and cell height equal to the selected height
-     (ascent + descent rows; Regular and Bold share the advance).
+     (ascent + descent rows).
   2. `2` Enter pages through the complete printable ASCII sample (32..126 plus the legibility
-     line) in regular weight: every glyph visible, nothing clipped, uniform advance, stable
+     line): every glyph visible, nothing clipped, uniform advance, stable
      baselines, lowercase drawn as lowercase on every height, `g j p q y , ;` descending below
      the baseline and reaching the last descent row on every height (the underscore sits in the
      descent rows), unknown bytes as hollow boxes.
-  3. `3` Enter repeats the sample in bold: this is the real DejaVu Sans Mono **Bold** face
-     (not pixel doubling) - strokes read heavier while the small counters in `8`, `e` and `a`
-     stay open (compare regular versus bold at normal viewing distance; record any
-     size-specific observation).
-  4. `4` Enter shows the comparison screen: solid reference blocks alternate with the sample
-     line drawn normally and bold; every blue block must be exactly the selected cell height,
+  3. `3` Enter shows the comparison screen: solid reference blocks alternate with the sample
+     line drawn on top of them; every blue block must be exactly the selected cell height,
      the white text rows must have stable baselines and the descenders must fit the cell.
-  5. `5` Enter demonstrates long-label replacement: after confirming the long label, the short
+  4. `4` Enter demonstrates long-label replacement: after confirming the long label, the short
      label must appear with no stale pixels to its right (previous rectangle cleared via the
      metrics API and `tft_ec11_fill_rect()`).
-  6. `6` Enter draws clipped text at the right and bottom edges (must clip, report OK), a
+  5. `5` Enter draws clipped text at the right and bottom edges (must clip, report OK), a
      fully-offscreen draw (must report INVALID_ARG) and a partially left-offscreen draw (must
      clip). Check screen edges in both rotations (rotation via the position tests, main menu
      `1` option `6`).
-  7. Also check the Dutch sample: `é ë ° €` draw real glyphs (no accent folding), and the
+  6. Also check the Dutch sample: `é ë ° €` draw real glyphs (no accent folding), and the
      meter/counter style pages (pixel-height submenu options 2-4) refresh cleanly when
      values change length.
   Hardware items above are PENDING until reviewed on the actual ST7789 at normal viewing
-  distance. Data-level coverage for every height and both styles is provable without hardware
+  distance. Data-level coverage for every height is provable without hardware
   via the host check (see below).
 - Font source demo (`examples/fontTest`): build and flash, then observe on serial and screen:
-  phase 1 draws with the embedded (linked-in) assets; phase 2 mounts the provisioned `fonts`
-  LittleFS partition read-only at `/fonts` and draws with both styles from the TTF files
+  phase 1 draws with the embedded (linked-in) asset; phase 2 mounts the provisioned `fonts`
+  LittleFS partition read-only at `/fonts` and draws from the TTF file
   (metrics lines must match the embedded ones); phase 3 selects a missing file and the engine
-  must keep drawing (embedded fallback of the same style while `CONFIG_TFT_EC11_FONT_EMBED=y`)
+  must keep drawing (embedded fallback while `CONFIG_TFT_EC11_FONT_EMBED=y`)
   and later draws must return to the embedded face after `tft_ec11_font_set_source(style,
   NULL)`. The filesystem is unmounted only after `tft_ec11_font_deinit()`. Also test the
   not-provisioned case: flash without the `fonts` partition image (`idf.py -B build
@@ -106,9 +102,9 @@ cc -std=c11 -DTFT_EC11_HOST_TEST -DCONFIG_TFT_EC11_FONT_EMBED=0 \
    $(pkg-config --cflags --libs freetype2) -o font_check && ./font_check
 ```
 
-Current result on the development machine: `103 checks, 0 failures` (the two `E:` log lines
+Current result on the development machine: `95 checks, 0 failures` (the two `E:` log lines
 around the missing-file test are the expected engine warnings). `./font_check -dump <height>
-components/esp32_s3_piggyback/assets` prints ASCII art of one draw per style for visual review.
+components/esp32_s3_piggyback/assets` prints ASCII art of one draw for visual review.
 
 ## Font engine test results (FreeType migration)
 
@@ -116,20 +112,20 @@ Measured on the development machine (ESP-IDF v6.0.2, `idf.py size`, host check a
 
 | Item                                                       | Result                       |
 |------------------------------------------------------------|------------------------------|
-| Host engine check                                          | 103 checks, 0 failures       |
+| Host engine check                                          | 95 checks, 0 failures        |
 | App binary before migration (factory app)                  | 329,104 B                    |
-| App binary with FreeType + embedded DejaVu pair            | 1,393,168 B (root project)   |
+| App binary with FreeType + embedded DejaVu asset           | 1,062,416 B (root project)   |
 | Smallest app partition (custom `partitions.csv`, 8 MiB flash) | 0x2d0000 = 2,949,120 B   |
-| App partition headroom after migration                     | ~53% free                    |
-| `examples/fontTest` app (+ LittleFS component)             | 1,358,608 B, ~54% free       |
+| App partition headroom after migration                     | ~64% free                    |
+| `examples/fontTest` app (+ LittleFS component)             | 1,026,416 B, ~65% free       |
 | All examples (`testProgram`, `displayTest`, `inputTest`, `sdcardTest`, `fontTest`) | build clean |
 
 Estimates pending on the physical board (need measurement, not estimates, before release):
 
-- heap low-water marks with the engine loaded (FreeType library + two memory faces + the
+- heap low-water marks with the engine loaded (FreeType library + one memory face + the
   per-draw glyph/raster scratch buffers; PSRAM fallback is configured for the engine's
   allocations);
-- first-draw and repeat-draw timings per height (calibration is cached per height/style, so
+- first-draw and repeat-draw timings per height (calibration is cached per height, so
   expect one calibration cost per height after boot) at 16, 18, 24 and 30 px on a full
   meter-page refresh;
 - embedded versus LittleFS draw timings (the file face streams from flash per glyph load);

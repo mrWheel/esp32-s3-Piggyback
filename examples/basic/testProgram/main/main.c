@@ -507,7 +507,7 @@ static void draw_scale_overview(void)
 
 //-- Pixel-height text API demo (exposed sizes 16..30 px). The demo always
 //-- draws with a high-contrast white-on-black pair so the small counters in
-//-- 8, e and a can be judged fairly, regular versus bold.
+//-- 8, e and a can be judged fairly.
 #define PX_SAMPLE_LINE "0123456789 0O 1Il 5S 8B gjpqy ,.:;!? _@"
 
 //-- The size label on top of the pixel-size browser is always drawn with
@@ -551,7 +551,7 @@ static int px_step_height(int height_px, int direction)
   return px_supported_heights[index];
 }
 
-static void draw_px_sample(int height_px, bool bold)
+static void draw_px_sample(int height_px)
 {
   tft_ec11_font_metrics_t metrics;
   if (tft_ec11_get_font_metrics_px(height_px, &metrics) != ESP_OK)
@@ -620,14 +620,13 @@ static void draw_px_sample(int height_px, bool bold)
       }
       memcpy(chunk, segment_text[segment], (size_t)segment_length[segment]);
       chunk[segment_length[segment]] = '\0';
-      tft_ec11_draw_text_px_bold(0, page_top + row * cell_height, chunk, height_px, background,
-                                 foreground, bold);
+      tft_ec11_draw_text_px(0, page_top + row * cell_height, chunk, height_px, background,
+                            foreground);
     }
     if (page + 1 < page_count)
     {
       char next_line[8];
-      printf("Page %d/%d (%d px %s) - [Enter] for the next page\n", page + 1, page_count, height_px,
-             bold ? "BOLD" : "regular");
+      printf("Page %d/%d (%d px) - [Enter] for the next page\n", page + 1, page_count, height_px);
       fflush(stdout);
       if (!read_line(next_line, sizeof(next_line)))
       {
@@ -635,8 +634,8 @@ static void draw_px_sample(int height_px, bool bold)
       }
     }
   }
-  printf("Full ASCII sample %d px %s done (advance %u px, cell %u px)\n", height_px,
-         bold ? "BOLD" : "regular", (unsigned)metrics.advance_px, (unsigned)metrics.cell_height_px);
+  printf("Full ASCII sample %d px done (advance %u px, cell %u px)\n", height_px,
+         (unsigned)metrics.advance_px, (unsigned)metrics.cell_height_px);
 }
 
 //-- Cell-height ruler: a solid reference rectangle per cell row with the
@@ -669,10 +668,9 @@ static void px_reference_demo(int height_px)
     tft_ec11_fill_rect(0, y, screen_width, cell_height, TFT_EC11_BLUE);
     tft_ec11_draw_text_px(0, y, PX_SAMPLE_LINE, height_px, background, foreground);
     tft_ec11_fill_rect(0, y + cell_height, screen_width, cell_height, TFT_EC11_BLUE);
-    tft_ec11_draw_text_px_bold(0, y + cell_height, PX_SAMPLE_LINE, height_px, background,
-                               foreground, true);
+    tft_ec11_draw_text_px(0, y + cell_height, PX_SAMPLE_LINE, height_px, background, foreground);
   }
-  printf("Reference %d px: blue blocks are exactly %u px tall; white lines regular and bold\n",
+  printf("Reference %d px: blue blocks are exactly %u px tall; white lines are the sample line\n",
          height_px, (unsigned)metrics.cell_height_px);
 }
 
@@ -841,11 +839,10 @@ static void px_height_menu(void)
     bool metrics_ok = (tft_ec11_get_font_metrics_px(px_height, &metrics) == ESP_OK);
     printf("\n=== PIXEL HEIGHT TEXT API %d..%d px (current %d px) ===\n"
            "1  next pixel height (%d..%d, default %d)\n"
-           "2  full ASCII sample regular\n"
-           "3  full ASCII sample BOLD\n"
-           "4  comparison lines + reference blocks (cell height check)\n"
-           "5  replace a long label with a short one (metrics + fill_rect)\n"
-           "6  text clipped at the screen edges\n"
+           "2  full ASCII sample\n"
+           "3  comparison lines + reference blocks (cell height check)\n"
+           "4  replace a long label with a short one (metrics + fill_rect)\n"
+           "5  text clipped at the screen edges\n"
            "9  return to the text menu\n",
            px_supported_heights[0], px_supported_heights[height_count - 1], px_height,
            px_supported_heights[0], px_supported_heights[height_count - 1],
@@ -869,24 +866,21 @@ static void px_height_menu(void)
       printf("Pixel height: %d px\n", px_height);
       break;
     case '2':
-      draw_px_sample(px_height, false);
+      draw_px_sample(px_height);
       break;
     case '3':
-      draw_px_sample(px_height, true);
-      break;
-    case '4':
       px_reference_demo(px_height);
       break;
-    case '5':
+    case '4':
       px_replace_demo(px_height);
       break;
-    case '6':
+    case '5':
       px_clipping_demo(px_height);
       break;
     case '9':
       return;
     default:
-      puts("Use 1, 2, 3, 4, 5, 6 or 9");
+      puts("Use 1, 2, 3, 4, 5 or 9");
       break;
     }
   }

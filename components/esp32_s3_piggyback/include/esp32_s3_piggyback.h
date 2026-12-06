@@ -70,12 +70,6 @@ extern "C"
   esp_err_t tft_ec11_draw_text_simple(int x, int y, const char* text);
   esp_err_t tft_ec11_draw_text_styled(int x, int y, const char* text, uint16_t background,
                                       uint8_t font_scale, uint16_t foreground);
-  //-- Same as tft_ec11_draw_text_styled with a bold option: bold true draws
-  //-- with the real Bold TrueType face of the reference family (glyph shapes
-  //-- come from the font, not from pixel duplication). bold false keeps the
-  //-- Regular rendering. The cell size and advance are unchanged.
-  esp_err_t tft_ec11_draw_text_styled_bold(int x, int y, const char* text, uint16_t background,
-                                           uint8_t font_scale, uint16_t foreground, bool bold);
   esp_err_t tft_ec11_draw_text(int x, int y, size_t slot_chars, const char* text);
 
 //-- Pixel-height text API. The
@@ -89,10 +83,9 @@ extern "C"
 //-- 27..29 -> 30); a height outside the 12..30 px request range returns
 //-- ESP_ERR_INVALID_ARG.
 //-- All text is rendered by the FreeType backend from the DejaVu Sans Mono
-//-- family: Regular and the real Bold face (see tft_ec11_font_style_t).
+//-- Regular face (see tft_ec11_font_style_t).
 //-- Every character of one height shares its baseline, cell height and
-//-- monospaced advance (the advance includes the spacing columns and is the
-//-- same for both styles so style switches keep tables aligned). The cell
+//-- monospaced advance (the advance includes the spacing columns). The cell
 //-- includes room for ascents, accents and descenders: g j p q y and , ;
 //-- reach below the shared baseline (the baseline sits at row ascent - 1,
 //-- the descent rows lie below it). Valid UTF-8 decodes to Unicode code
@@ -109,14 +102,13 @@ extern "C"
 #define TFT_EC11_FONT_HEIGHT_COUNT_PX 9
 #define TFT_EC11_FONT_HEIGHTS_PX {16, 17, 18, 19, 20, 22, 24, 26, 30}
 
-  //-- FreeType styles of the reference monospaced family. Only Regular and
-  //-- Bold exist; legacy bold flags on the compatibility entry points map
-  //-- to TFT_EC11_FONT_STYLE_BOLD.
+  //-- FreeType styles of the reference monospaced family. Only Regular
+  //-- exists; the enum is kept so the style-aware entry points keep their
+  //-- signature.
   typedef enum
   {
     TFT_EC11_FONT_STYLE_REGULAR = 0,
-    TFT_EC11_FONT_STYLE_BOLD = 1,
-    TFT_EC11_FONT_STYLE_COUNT = 2
+    TFT_EC11_FONT_STYLE_COUNT = 1
   } tft_ec11_font_style_t;
 
   //-- Where one style's TrueType asset comes from. Exactly one source is
@@ -126,9 +118,8 @@ extern "C"
   //-- flash-mapped byte range (pass the original linker-provided bytes;
   //-- they must remain available until the style's face is closed - no RAM
   //-- copy of the TTF is made). A file source that cannot be opened falls
-  //-- back to the embedded face of the same style when embedded fonts are
-  //-- configured (CONFIG_TFT_EC11_FONT_EMBED); nothing ever substitutes
-  //-- Regular for a requested Bold face.
+  //-- back to the embedded face when embedded fonts are configured
+  //-- (CONFIG_TFT_EC11_FONT_EMBED).
   typedef struct
   {
     const char* vfs_path;
@@ -173,8 +164,7 @@ extern "C"
   //-- the style cannot be opened.
   esp_err_t tft_ec11_get_font_metrics_px(int height_px, tft_ec11_font_metrics_t* metrics);
 
-  //-- Same metrics for one explicit style. The advance is the value shared
-  //-- by both styles of the height.
+  //-- Same metrics for one explicit style (only Regular exists).
   esp_err_t tft_ec11_get_font_metrics_style_px(int height_px, tft_ec11_font_style_t style,
                                                tft_ec11_font_metrics_t* metrics);
 
@@ -203,14 +193,7 @@ extern "C"
   esp_err_t tft_ec11_draw_text_px(int x, int y, const char* text, int height_px,
                                   uint16_t background, uint16_t foreground);
 
-  //-- Same as tft_ec11_draw_text_px with a bold option: bold true draws with
-  //-- the real Bold TrueType face (glyph shapes come from the font, not
-  //-- from pixel duplication); the advance and cell height stay identical to
-  //-- the Regular rendering. bold false keeps the Regular rendering.
-  esp_err_t tft_ec11_draw_text_px_bold(int x, int y, const char* text, int height_px,
-                                       uint16_t background, uint16_t foreground, bool bold);
-
-  //-- Pixel-height drawing with an explicit Regular/Bold style.
+  //-- Pixel-height drawing with an explicit style (only Regular exists).
   esp_err_t tft_ec11_draw_text_style_px(int x, int y, const char* text, int height_px,
                                         tft_ec11_font_style_t style, uint16_t background,
                                         uint16_t foreground);
@@ -219,7 +202,7 @@ extern "C"
   //-- decision D7, candidate review). tft_ec11_font_px_source_count() reports
   //-- how many drawing sources a height offers right now (1 = only the
   //-- shipping face); tft_ec11_font_px_select_source() chooses the source used
-  //-- by the next tft_ec11_draw_text_px()/_bold() calls (0 = shipping face,
+  //-- by the next tft_ec11_draw_text_px() calls (0 = shipping face,
   //-- the default; a source that is not registered falls back to 0). These
   //-- calls are inert once every height carries exactly one face again: the
   //-- released component ships one table per height.

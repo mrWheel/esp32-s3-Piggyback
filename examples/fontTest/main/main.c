@@ -1,12 +1,12 @@
 //-- FreeType font source demo for the ESP32-S3 Piggyback board.
 //--
 //-- This example walks through every font source path of the text engine:
-//--   1. the shipping default: the DejaVu Sans Mono pair embedded in the
+//--   1. the shipping default: the DejaVu Sans Mono asset embedded in the
 //--      firmware (linked binary data, opened with FT_New_Memory_Face);
 //--   2. LittleFS: the same assets served from a VFS filesystem mounted at
 //--      /fonts (provisioned into the 'fonts' partition at flash time);
 //--   3. a missing file: the engine keeps the previous source and reports
-//--      the failure, falling back to the embedded face of the same style.
+//--      the failure, falling back to the embedded face.
 //--
 //-- Ownership rules demonstrated here (see freeTypeIntegration.md):
 //--   * the application owns mounting and unmounting the filesystem;
@@ -32,7 +32,6 @@ static const char* TAG = "font_test";
 #define FONT_MOUNT_POINT "/fonts"
 #define FONT_PARTITION "fonts"
 #define FONT_REGULAR_PATH FONT_MOUNT_POINT "/DejaVuSansMono.ttf"
-#define FONT_BOLD_PATH FONT_MOUNT_POINT "/DejaVuSansMono-Bold.ttf"
 #define FONT_MISSING_PATH FONT_MOUNT_POINT "/does-not-exist.ttf"
 
 //-- The demo default cell height (the component default of 18 px).
@@ -55,15 +54,11 @@ static void draw_sample(const char* caption)
   //-- it up to the smallest exposed size (16 px, rows 4..19). The first
   //-- sample line starts at y = 4 + 12 + 4 = 20, directly below the caption.
   ESP_ERROR_CHECK(tft_ec11_draw_text_style_px(4, 4, caption, TFT_EC11_FONT_MIN_HEIGHT_PX,
-                                              TFT_EC11_FONT_STYLE_BOLD, TFT_EC11_BLACK,
+                                              TFT_EC11_FONT_STYLE_REGULAR, TFT_EC11_BLACK,
                                               TFT_EC11_WHITE));
   int y = 4 + TFT_EC11_FONT_MIN_HEIGHT_PX + 4;
   ESP_ERROR_CHECK(tft_ec11_draw_text_px(4, y, "0O 1Il 5S gjpqy ,.;_ 0123456789", DEMO_HEIGHT_PX,
                                         TFT_EC11_BLACK, TFT_EC11_WHITE));
-  y += DEMO_HEIGHT_PX + 4;
-  ESP_ERROR_CHECK(tft_ec11_draw_text_style_px(4, y, "0O 1Il 5S gjpqy ,.;_ 0123456789",
-                                              DEMO_HEIGHT_PX, TFT_EC11_FONT_STYLE_BOLD,
-                                              TFT_EC11_BLACK, TFT_EC11_WHITE));
   y += DEMO_HEIGHT_PX + 4;
   ESP_ERROR_CHECK(tft_ec11_draw_text_px(4, y, "een twee drie vier é ë ° €", DEMO_HEIGHT_PX,
                                         TFT_EC11_BLACK, TFT_EC11_WHITE));
@@ -105,10 +100,6 @@ void app_main(void)
     err = set_file_source(TFT_EC11_FONT_STYLE_REGULAR, FONT_REGULAR_PATH);
     if (err == ESP_OK)
     {
-      err = set_file_source(TFT_EC11_FONT_STYLE_BOLD, FONT_BOLD_PATH);
-    }
-    if (err == ESP_OK)
-    {
       draw_sample("littlefs assets");
       vTaskDelay(pdMS_TO_TICKS(2500));
     }
@@ -118,11 +109,10 @@ void app_main(void)
     }
 
     //-- Phase 3: a missing file must not break the text engine. The failed
-    //-- reconfiguration is rejected; the previous (LittleFS) sources stay
+    //-- reconfiguration is rejected; the previous (LittleFS) source stays
     //-- active. With embedded fonts enabled the engine may answer the next
-    //-- open with the embedded face of the same style, never with the other
-    //-- style (a requested Bold is never served by Regular).
-    esp_err_t bad = set_file_source(TFT_EC11_FONT_STYLE_BOLD, FONT_MISSING_PATH);
+    //-- open with the embedded face.
+    esp_err_t bad = set_file_source(TFT_EC11_FONT_STYLE_REGULAR, FONT_MISSING_PATH);
     if (bad == ESP_ERR_NOT_FOUND)
     {
       ESP_LOGI(TAG, "missing file rejected, previous source retained (embedded disabled)");
@@ -139,7 +129,6 @@ void app_main(void)
 
     //-- Back to the shipping default for the remainder of the session.
     ESP_ERROR_CHECK(tft_ec11_font_set_source(TFT_EC11_FONT_STYLE_REGULAR, NULL));
-    ESP_ERROR_CHECK(tft_ec11_font_set_source(TFT_EC11_FONT_STYLE_BOLD, NULL));
     draw_sample("embedded again");
 
     //-- Release the faces before unmounting: an open FT_New_Face keeps the

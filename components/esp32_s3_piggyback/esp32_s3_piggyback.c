@@ -17,7 +17,7 @@
 //-- Library version. Kept in exactly one place; the version travels with the
 //-- source file headers (Date/Build) and with idf_component.yml. Callers read
 //-- it through piggyBackVersion().
-static const char* PROG_VERSION = "v1.7.1";
+static const char* PROG_VERSION = "v1.7.2";
 
 static esp_lcd_panel_io_handle_t s_io;
 static esp_lcd_panel_handle_t s_panel;
@@ -443,19 +443,12 @@ esp_err_t tft_ec11_draw_text_simple(int x, int y, const char* text)
 esp_err_t tft_ec11_draw_text_styled(int x, int y, const char* text, uint16_t background,
                                     uint8_t font_scale, uint16_t foreground)
 {
-  return tft_ec11_draw_text_styled_bold(x, y, text, background, font_scale, foreground, false);
-}
-
-esp_err_t tft_ec11_draw_text_styled_bold(int x, int y, const char* text, uint16_t background,
-                                         uint8_t font_scale, uint16_t foreground, bool bold)
-{
   if (!font_scale)
   {
     return ESP_ERR_INVALID_ARG;
   }
   return draw_text_freetype(x, y, text, 0, 8 * font_scale, 6 * font_scale,
-                            bold ? TFT_EC11_FONT_STYLE_BOLD : TFT_EC11_FONT_STYLE_REGULAR,
-                            background, foreground);
+                            TFT_EC11_FONT_STYLE_REGULAR, background, foreground);
 }
 
 esp_err_t tft_ec11_draw_text(int x, int y, size_t slots, const char* text)
@@ -471,15 +464,8 @@ esp_err_t tft_ec11_draw_text(int x, int y, size_t slots, const char* text)
 esp_err_t tft_ec11_draw_text_px(int x, int y, const char* text, int height_px, uint16_t background,
                                 uint16_t foreground)
 {
-  return tft_ec11_draw_text_px_bold(x, y, text, height_px, background, foreground, false);
-}
-
-esp_err_t tft_ec11_draw_text_px_bold(int x, int y, const char* text, int height_px,
-                                     uint16_t background, uint16_t foreground, bool bold)
-{
-  return tft_ec11_draw_text_style_px(x, y, text, height_px,
-                                     bold ? TFT_EC11_FONT_STYLE_BOLD : TFT_EC11_FONT_STYLE_REGULAR,
-                                     background, foreground);
+  return tft_ec11_draw_text_style_px(x, y, text, height_px, TFT_EC11_FONT_STYLE_REGULAR, background,
+                                     foreground);
 }
 
 esp_err_t tft_ec11_draw_text_style_px(int x, int y, const char* text, int height_px,

@@ -1,4 +1,4 @@
-fileVersion: [9] - 06-12-26 - 11:48
+fileVersion: [10] - 06-12-26 - 16:10
 
 # Interactive testProgram
 
@@ -65,7 +65,7 @@ ignored here. Typing `9` is the only way back to the main menu.
 ```
 
 Submenu 4 runs the pixel-height API tests at the selected height (default 18 px, cycling
-through the exposed heights 16 -> 17 -> ... -> 30 -> 16): full ASCII sample regular and bold,
+through the exposed heights 16 -> 17 -> ... -> 30 -> 16): full ASCII sample,
 comparison lines with exact-cell reference blocks, long-label replacement via the metrics API
 plus `tft_ec11_fill_rect()`, and
 the edge-clipping checks; `9` returns to the text menu. Submenu 5 holds the legacy text

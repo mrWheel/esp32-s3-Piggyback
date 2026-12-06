@@ -1,5 +1,5 @@
 <!--
-fileVersion: [7] - 06-12-26 - 11:48
+fileVersion: [8] - 06-12-26 - 16:10
 -->
 # esp32-s3-Piggyback - projectPrompt
 
@@ -157,7 +157,7 @@ esp32-s3-Piggyback/
 │       ├── idf_component.yml
 │       ├── include/
 │       │   └── esp32_s3_piggyback.h
-│       ├── assets/            DejaVu Sans Mono Regular/Bold TTF + Bitstream Vera
+│       ├── assets/            DejaVu Sans Mono Regular TTF + Bitstream Vera
 |       |                      license (embedded into the firmware by default via
 |       |                      CMake)
 │       └── (implementation sources: display/ST7789 driving, FreeType text 
@@ -241,12 +241,6 @@ first, so redrawing shorter text at the same position leaves no stale characters
 uint8_t font_scale, uint16_t foreground)` draws with an explicit one-off style, without touching
 the global style.
 
-`tft_ec11_draw_text_styled_bold(int x, int y, const char *text, uint16_t background,
-uint8_t font_scale, uint16_t foreground, bool bold)` is the same call with a bold option:
-`bold = true` draws with the real Bold face of the reference family (glyph shapes come from the
-font, not from pixel duplication), `bold = false` keeps the Regular rendering; the scaled cell
-and advance geometry are unchanged.
-
 `tft_ec11_draw_text(int x, int y, size_t slot_chars, const char *text)` draws using the global
 style inside a fixed-width slot of `slot_chars` characters. The whole slot is cleared with the
 background color first, so it is safe for values whose length changes between updates.
@@ -296,12 +290,12 @@ independently configurable thresholds and use proper debounce handling.
 ## Text engine (FreeType)
 
 All drawing runs through the `espressif/freetype` component (pinned `==2.15.0` in
-`idf_component.yml`) rendering **DejaVu Sans Mono Regular and Bold**, hinted and monochrome
+`idf_component.yml`) rendering **DejaVu Sans Mono Regular**, hinted and monochrome
 (`FT_LOAD_TARGET_MONO` / `FT_RENDER_MODE_MONO`). The public entry points and their established
 geometry are unchanged; only the glyph shapes come from the font now.
 
 - `tft_ec11_get_font_metrics_px()`, `tft_ec11_get_font_metrics_style_px()`,
-	  `tft_ec11_measure_text_px()`, `tft_ec11_draw_text_px()`, `tft_ec11_draw_text_px_bold()`
+	  `tft_ec11_measure_text_px()`, `tft_ec11_draw_text_px()`
 	  and `tft_ec11_draw_text_style_px()` form the pixel-height API: the engine exposes the
 	  cell heights **16, 17, 18, 19, 20, 22, 24, 26 and 30 px** (`TFT_EC11_FONT_HEIGHTS_PX`)
 	  with **18 px as the example/recommended default**
@@ -309,11 +303,8 @@ geometry are unchanged; only the glyph shapes come from the font now.
 	  next exposed size (12..15 -> 16, 21 -> 22, 23 -> 24, 25 -> 26, 27..29 -> 30) and heights
 	  outside 12..30 px return `ESP_ERR_INVALID_ARG`. The cell splits into `ascent_px +
 	  descent_px == cell_height_px` with the baseline on row `ascent_px - 1`; descenders
-	  (g j p q y , ; _) use the descent rows. Regular and Bold share one advance per height so
-	  mixed-style tables stay aligned. Metrics queries work before `tft_ec11_init()`.
-- Bold is the real Bold face (`TFT_EC11_FONT_STYLE_BOLD`, `bold = true`); a requested
-	  Bold is never served by Regular. The bold flags live on
-	  `tft_ec11_draw_text_styled_bold()` and `tft_ec11_draw_text_px_bold()`;
+	  (g j p q y , ; _) use the descent rows. Metrics queries work before `tft_ec11_init()`.
+- Only the Regular face exists (`TFT_EC11_FONT_STYLE_REGULAR`);
 	  `tft_ec11_draw_text_style_px()` takes the style
 	  explicitly, and the plain entry points are thin Regular wrappers.
 - The legacy scale API (`tft_ec11_set_text_style`, `tft_ec11_draw_text_styled` and
@@ -346,7 +337,7 @@ Text encoding (identical to the drawing path of every entry point):
 
 Font sources (contract):
 
-- default: the DejaVu Sans Mono TTF pair linked into the firmware
+- default: the DejaVu Sans Mono TTF linked into the firmware
 	  (`components/esp32_s3_piggyback/assets/`, Kconfig `TFT_EC11_FONT_EMBED` default `y`,
 	  `target_add_binary_data`, opened with `FT_New_Memory_Face` - no RAM copy);
 - `tft_ec11_font_set_source(style, source)` overrides one style with a VFS path
@@ -458,7 +449,7 @@ which the serial menu stays constantly active while the rotary encoder loops thr
 all-characters pages of every exposed pixel height (size label drawn top-left in 16 px, every
 printable ASCII character below it, wrapping through the exposed sizes 16..30 px); keyboard options `1`/`2`/`3`
 step and redraw the same page (the sizes are reachable from the menu and from the knob
-alike), `4` opens the pixel-height API tests (full ASCII samples regular/bold, exact-cell
+alike), `4` opens the pixel-height API tests (full ASCII sample, exact-cell
 reference blocks, label replacement, edge clipping) and `5` the legacy text-settings submenu
 (background, font scale, font color, x/y position, enter text, show settings); neither
 the aux button nor the encoder button can ever leave this default menu - the encoder button

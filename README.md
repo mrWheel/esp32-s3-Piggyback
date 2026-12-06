@@ -1,5 +1,5 @@
 <!--
-fileVersion: [13] - 06-12-26 - 11:48
+fileVersion: [14] - 06-12-26 - 16:10
 -->
 # esp32_s3_piggyback
 
@@ -79,11 +79,10 @@ void app_main(void)
 ## Font engine
 
 All text drawing runs through a FreeType engine (`espressif/freetype` 2.15.0) that renders
-**DejaVu Sans Mono Regular and Bold** monochrome with hinting on the ST7789 panel. The scaled
+**DejaVu Sans Mono Regular** monochrome with hinting on the ST7789 panel. The scaled
 compatibility entry points keep their established cells and advances and the pixel-height API
 calibrates every exposed height to its exact cell; only the glyph shapes became real TrueType
-outlines: lowercase is always lowercase, accented letters get real accent glyphs and "bold" is
-the real Bold face (glyph shapes come from the font, never from pixel duplication).
+outlines: lowercase is always lowercase and accented letters get real accent glyphs.
 
 ## Pixel-height text (16-30 px)
 
@@ -100,8 +99,7 @@ splits into `ascent_px` rows (from the top of the cell through the baseline row,
 sits at row `ascent_px - 1`) and `descent_px` descender rows below it;
 `ascent_px + descent_px == cell_height_px`.
 
-Measured with the embedded DejaVu Sans Mono pair (Regular and Bold share the advance of every
-height, so switching styles keeps tables aligned):
+Measured with the embedded DejaVu Sans Mono asset:
 
 | Height (px) | Advance (px) | Ascent (px) | Descent (px) |
 | ---: | ---: | ---: | ---: |
@@ -131,9 +129,7 @@ if (err == ESP_OK)
   `ESP_ERR_INVALID_ARG` (same empty-string convention as the other native text entry points)
   before any LCD transfer; a requestable height between two exposed sizes reports the metrics
   of the height it snaps up to (`cell_height_px` is the snapped height).
-- `tft_ec11_draw_text_px()` draws with the Regular face;
-  `tft_ec11_draw_text_px_bold()` with `bold = true` draws with the real Bold face. The advance
-  and cell height are identical between styles.
+- `tft_ec11_draw_text_px()` draws with the Regular face.
 - The draw first clears exactly its own cells (decoded character count x advance, ascent plus
   descent rows deep) with the background colour, so the descent rows below the baseline are
   cleared and repainted like the rest of the cell. To replace a longer label with a shorter one,
@@ -148,7 +144,7 @@ if (err == ESP_OK)
 
 ### Declared character repertoire
 
-Every height and both styles can draw:
+Every height can draw:
 
 - printable ASCII 32..126 (space..tilde), including the space glyph (blank cell);
 - the Dutch Latin-1 accented letters in UTF-8: `À Á Â Ã Ä Å È É Ê Ë Ì Í Î Ï Ñ Ò Ó Ô Õ Ö Ø Ù Ú Û Ü
@@ -163,9 +159,9 @@ with `ESP_ERR_NOT_SUPPORTED` instead of silently dropping glyphs at draw time.
 
 ### Font sources and license
 
-By default the engine draws with the **DejaVu Sans Mono Regular and Bold TTF pair embedded in
-the firmware** (linked binary data, opened with `FT_New_Memory_Face` - no RAM copy of the font
-is made; Kconfig `TFT_EC11_FONT_EMBED`, default `y`).
+By default the engine draws with the **DejaVu Sans Mono Regular TTF embedded in the firmware**
+(linked binary data, opened with `FT_New_Memory_Face` - no RAM copy of the font is made;
+Kconfig `TFT_EC11_FONT_EMBED`, default `y`).
 
 `tft_ec11_font_set_source()` overrides one style at runtime with either a VFS path
 (`FT_New_Face`) or a memory buffer you keep alive until the next source change:
@@ -183,20 +179,19 @@ Contract:
   filesystem. Keep the filesystem mounted while any face opened from it is alive (release the
   faces with `tft_ec11_font_deinit()` or a new source change before unmounting);
 - a file source that cannot be opened is reported at configuration time; with embedded fonts
-  enabled the embedded face of the **same style** answers as a fallback (a requested Bold is
-  never served by Regular), and with embedded fonts disabled the previous source is retained
-  and `ESP_ERR_NOT_FOUND` is returned;
-- the version of the assets you provision yourself should match the embedded pair (the engine
+  enabled the embedded face answers as a fallback, and with embedded fonts disabled the
+  previous source is retained and `ESP_ERR_NOT_FOUND` is returned;
+- the version of the asset you provision yourself should match the embedded one (the engine
   validates monospacing and the declared repertoire either way).
 
-The shipped assets are DejaVu Sans Mono 2.37 (Regular and Bold) with the Bitstream Vera license
-text in `components/esp32_s3_piggyback/assets/DejaVuSansMono-LICENSE.txt`.
+The shipped asset is DejaVu Sans Mono 2.37 (Regular) with the Bitstream Vera license text in
+`components/esp32_s3_piggyback/assets/DejaVuSansMono-LICENSE.txt`.
 
 ### Provisioning fonts on LittleFS
 
 `examples/fontTest` is the reference flow: a `fonts` LittleFS partition provisioned at flash
 time with the component's asset directory, mounted read-only at `/fonts` by the application,
-and both styles pointed at the files with `tft_ec11_font_set_source()`:
+and the face pointed at the file with `tft_ec11_font_set_source()`:
 
 ```text
 fonts,      data, littlefs, 0x5C0000, 0x200000,
@@ -214,9 +209,9 @@ font_deinit rule.
 ### Verifying the engine on the host
 
 The host checker compiles the real engine against FreeType (no hardware) and verifies the
-exact-cell calibration, the shared advance across styles, the declared repertoire ink per
-height, UTF-8 decoding parity, the legacy scale compatibility, clipping, argument
-validation and the source rollback rules (run from the repository root):
+exact-cell calibration, the declared repertoire ink per height, UTF-8 decoding parity, the
+legacy scale compatibility, clipping, argument validation and the source rollback rules
+(run from the repository root):
 
 ```sh
 cc -std=c11 -DTFT_EC11_HOST_TEST -DCONFIG_TFT_EC11_FONT_EMBED=0 \
@@ -377,16 +372,7 @@ call, without changing the global style.
 tft_ec11_draw_text_styled(5, 30, "FONT CYAN SIZE 2", TFT_EC11_BLACK, 2, TFT_EC11_CYAN);
 ```
 
-#### `esp_err_t tft_ec11_draw_text_styled_bold(int x, int y, const char *text, uint16_t background, uint8_t font_scale, uint16_t foreground, bool bold)`
-
-Same as `tft_ec11_draw_text_styled()` with a bold option: `bold = true` draws with the real Bold
-TrueType face (glyph shapes come from the font, not from pixel duplication); `bold = false` keeps
-the Regular rendering. The cell (`8 x scale` px tall) and advance (`6 x scale` px) are unchanged;
 `font_scale = 0` returns `ESP_ERR_INVALID_ARG`.
-
-```c
-tft_ec11_draw_text_styled_bold(5, 30, "FONT CYAN SIZE 2", TFT_EC11_BLACK, 2, TFT_EC11_CYAN, true);
-```
 
 #### `esp_err_t tft_ec11_draw_text(int x, int y, size_t slot_chars, const char *text)`
 
@@ -405,7 +391,7 @@ tft_ec11_draw_text(10, 80, 12, "99"); // clears the whole 12-character slot firs
 Returns the monospaced `advance_px`, `cell_height_px` and the vertical split (`ascent_px` +
 `descent_px == cell_height_px`) of one pixel height (exposed sizes 16, 17, 18, 19, 20, 22, 24,
 26 and 30 px; requestable heights 12..30 snap up to the next exposed size, see "Pixel-height
-text" above); the advance is shared by Regular and Bold. Works before `tft_ec11_init()`.
+text" above). Works before `tft_ec11_init()`.
 Returns `ESP_ERR_INVALID_ARG` for a height outside 12..30 px or a null `metrics` pointer.
 
 ```c
@@ -419,8 +405,7 @@ if (tft_ec11_get_font_metrics_px(18, &metrics) == ESP_OK) {
 
 #### `esp_err_t tft_ec11_get_font_metrics_style_px(int height_px, tft_ec11_font_style_t style, tft_ec11_font_metrics_t *metrics)`
 
-Same metrics query for one explicit style (`TFT_EC11_FONT_STYLE_REGULAR` or
-`TFT_EC11_FONT_STYLE_BOLD`). The advance is identical for both styles at the same height.
+Same metrics query for one explicit style (only `TFT_EC11_FONT_STYLE_REGULAR` exists).
 
 #### `esp_err_t tft_ec11_measure_text_px(const char *text, int height_px, tft_ec11_font_style_t style, int *width_px, tft_ec11_font_metrics_t *metrics)`
 
@@ -447,20 +432,10 @@ tft_ec11_draw_text_px(8, 12, "Energy 1234 W", TFT_EC11_FONT_DEFAULT_HEIGHT_PX, T
                       TFT_EC11_WHITE);
 ```
 
-#### `esp_err_t tft_ec11_draw_text_px_bold(int x, int y, const char *text, int height_px, uint16_t background, uint16_t foreground, bool bold)`
-
-Same as `tft_ec11_draw_text_px()` with a bold option: `bold = true` draws with the real Bold
-TrueType face (glyph shapes come from the font, not from pixel duplication); the advance and
-cell height stay identical to the Regular rendering. `bold = false` keeps the Regular rendering.
-
-```c
-tft_ec11_draw_text_px_bold(8, 30, "ALARM 230 V", 18, TFT_EC11_BLACK, TFT_EC11_YELLOW, true);
-```
-
 #### `esp_err_t tft_ec11_draw_text_style_px(int x, int y, const char *text, int height_px, tft_ec11_font_style_t style, uint16_t background, uint16_t foreground)`
 
-Pixel-height drawing with an explicit `tft_ec11_font_style_t` (`REGULAR`/`BOLD`) instead of the
-`bold` flag; same clearing, clipping and error rules as `tft_ec11_draw_text_px()`.
+Pixel-height drawing with an explicit `tft_ec11_font_style_t` (only `REGULAR` exists); same
+clearing, clipping and error rules as `tft_ec11_draw_text_px()`.
 
 #### `esp_err_t tft_ec11_font_set_source(tft_ec11_font_style_t style, const tft_ec11_font_source_t *source)`
 
@@ -476,8 +451,8 @@ sources and license" above for the ownership and fallback contract.
 ```c
 tft_ec11_font_source_t source;
 memset(&source, 0, sizeof(source));
-source.vfs_path = "/fonts/DejaVuSansMono-Bold.ttf";
-ESP_ERROR_CHECK(tft_ec11_font_set_source(TFT_EC11_FONT_STYLE_BOLD, &source));
+source.vfs_path = "/fonts/DejaVuSansMono.ttf";
+ESP_ERROR_CHECK(tft_ec11_font_set_source(TFT_EC11_FONT_STYLE_REGULAR, &source));
 ```
 
 #### `esp_err_t tft_ec11_font_init(void)` / `void tft_ec11_font_deinit(void)`
@@ -495,7 +470,7 @@ Returns how many drawing sources the height offers right now (1 = only the confi
 
 #### `void tft_ec11_font_px_select_source(int source_index)`
 
-Selects the source used by subsequent `tft_ec11_draw_text_px()`/`_bold()` calls
+Selects the source used by subsequent `tft_ec11_draw_text_px()` calls
 (0 = configured face). Inert while the engine offers a single source per height.
 
 ### Input events
