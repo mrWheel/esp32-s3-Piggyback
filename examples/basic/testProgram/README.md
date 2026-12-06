@@ -1,4 +1,4 @@
-fileVersion: [7] - 05-12-2026 - 15:35
+fileVersion: [9] - 06-12-26 - 11:48
 
 # Interactive testProgram
 
@@ -37,40 +37,42 @@ checkerboard must remain unchanged). Option 9 returns to the main menu.
 ## Text submenu (3) - startup default
 
 After boot the program starts directly in the text tests with the all-characters page shown:
-the size label is drawn top-left with the 15 px cell and every printable ASCII character
-(32..126) is shown below it at the current pixel height (starting at the smallest 12 px of the
-pixel-height API; public range 12..22 px, default 14 px), flowed over as many lines as fit
-below the title. Because each cell fills its whole cell height, the page adds its own 2 px
+the size label is drawn top-left with the 16 px cell and every printable ASCII character
+(32..126) is shown below it at the current pixel height (starting at the default 18 px of the
+pixel-height API; exposed sizes 16, 17, 18, 19, 20, 22, 24, 26 and 30 px, requests 12..30 px
+snap up to the next exposed size), flowed over as many lines as fit below the title. Because
+each cell fills its whole cell height, the page adds its own 2 px
 line spacing below the title and between the rows.
 
 **The menu stays constantly active while the font sizes loop.** Turning the rotary encoder
-steps to the next/previous height (after 22 px it wraps back to 12 px and vice versa), and the
-same stepping is available from the keyboard, so the sizes can be reviewed from the console and
-from the knob alike. **Neither the aux button nor the encoder button can ever leave this
+steps to the next/previous exposed height (after 30 px it wraps back to 16 px and vice versa),
+and the same stepping is available from the keyboard, so the sizes can be reviewed from the
+console and from the knob alike. **Neither the aux button nor the encoder button can ever leave this
 default menu:** the encoder button only steps through the registered drawing sources when one
 height has several (development candidate review) and does nothing otherwise; the aux button is
 ignored here. Typing `9` is the only way back to the main menu.
 
 ```text
-1  pixel height next + show all characters (12..22 px)
+1  pixel height next + show all characters (16..30 px)
 2  pixel height previous + show all characters
 3  show all characters at the current pixel height
 4  pixel-height API tests (samples, blocks, replace, clipping)
-5  legacy text settings and custom text (6x8, 8x12, 9x16)
+5  legacy text settings and custom text (scale 1-3)
 6  text overwrite / no-wrap test
 7  right-edge clipping test
 8  font size 2 sample
 9  return to main menu
 ```
 
-Submenu 4 runs the pixel-height API tests at the selected height (default 14 px, cycling
-14 -> 22 -> 14): full ASCII sample regular and bold, comparison lines with exact-cell
-reference blocks, long-label replacement via the metrics API plus `tft_ec11_fill_rect()`, and
+Submenu 4 runs the pixel-height API tests at the selected height (default 18 px, cycling
+through the exposed heights 16 -> 17 -> ... -> 30 -> 16): full ASCII sample regular and bold,
+comparison lines with exact-cell reference blocks, long-label replacement via the metrics API
+plus `tft_ec11_fill_rect()`, and
 the edge-clipping checks; `9` returns to the text menu. Submenu 5 holds the legacy text
-settings; its option `0` is the standard overview screen: one line per legacy cell (6x8, 8x12
-and 9x16 cells with their established advances 6/8/9 px), each drawn with FreeType-rendered
-DejaVu Sans Mono ink fitted into its own cell, and option `6` draws the typed text at the
-selected x/y position using the legacy scale-based path; `9` returns to the text menu.
+settings; its option `0` is the standard overview screen: one line per scale step (scale 1, 2
+and 3 with cells 8/16/24 px tall and advances 6/12/18 px), each drawn with FreeType-rendered
+DejaVu Sans Mono ink fitted into its own scaled cell, and option `6` draws the typed text at
+the selected x/y position using the legacy scale-based path; `9` returns to the text menu.
 
 The same coverage can be proven without hardware by compiling and running
 `tools/font_check/font_check.c` on the host (see [TESTING.md](../../../TESTING.md)).

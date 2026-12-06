@@ -1,5 +1,6 @@
-fileVersion: [10] - 05-12-2026 - 15:35
-
+<!--
+fileVersion: [12] - 06-12-26 - 11:48
+-->
 # Hardware feedback checklist
 
 Build `examples/basic/testProgram`, open the 115200-baud monitor, enter a number, then Enter.
@@ -20,40 +21,42 @@ startup default, 4 SD card, 5 other); `9` always returns to the main menu.
   unchanged.
 - Text tests (main menu `3`) option `6` overwrite: confirm `123456789` becomes only `99` (no
   old characters).
-- Font faces test: in the text tests (main menu `3`) choose `5` (legacy text settings) and
+- Font scale test: in the text tests (main menu `3`) choose `5` (legacy text settings) and
   press `0` Enter to draw the standard
-  overview: one line per legacy cell (6x8, 8x12, 9x16; all cells include the 1 px gap), each
-  line in its own cell. The glyph ink is now FreeType-rendered DejaVu Sans Mono fitted into
-  these fixed cells. Then press `6` Enter to type your own text (drawn in the 6x8 cell at the
-  selected x/y position). Check for clean 1 px strokes where the design has them, no doubled or
-  ragged lines, `g j p q y` and `, ; _` descending below the text baseline in the 8x12 and 9x16
-  cells (lowercase is real lowercase on every cell including the 6x8 one), clearly distinct
+  overview: one line per scale step (scale 1, 2 and 3; cells 8, 16 and 24 px tall with advances
+  6, 12 and 18 px), each line in its own scaled cell. The glyph ink is FreeType-rendered
+  DejaVu Sans Mono fitted into these scaled cells. Then press `6` Enter to type your own text
+  (drawn at the selected scale and at the selected x/y position). Check for clean strokes, no
+  doubled or ragged lines, `g j p q y` and `, ; _` descending below the text baseline in the
+  16 px and 24 px lines (lowercase is real lowercase on every line), clearly distinct
   `0`/`O`, `1`/`l`/`I` and `5`/`S`, real accent glyphs for `é ë` plus `° €`, and unknown bytes
   as hollow boxes.
   Glyph coverage is also provable without hardware via the host check
   `tools/font_check/font_check.c` (see "Host check" below; must report `0 failures`).
 - Pixel-size browser (text tests = main menu `3`, the startup default): the screen must clear
-  at boot and show every printable ASCII character (32..126) at the smallest pixel height
-  (12 px), flowed over as many lines as fit below the title with a 2 px gap between the title
+  at boot and show every printable ASCII character (32..126) at the default pixel height
+  (18 px), flowed over as many lines as fit below the title with a 2 px gap between the title
   and the rows and between the rows (the cells fill their whole cell height, so the browser
-  adds its own line spacing), with a `12 PX` title (the size label on top is always drawn with
-  the 15 px cell). **The text menu stays active while the sizes loop:** turning the rotary
-  encoder redraws the characters one pixel size larger (turning the other way one smaller);
-  after 22 px it must wrap back to 12 px and vice versa, and the monitor must log the new
-  height. Keyboard options `1`/`2`/`3` step and redraw the same page, proving the sizes are
+  adds its own line spacing), with an `18 PX` title (the size label on top is always drawn with
+  the 16 px cell). **The text menu stays active while the sizes loop:** turning the rotary
+  encoder redraws the characters one exposed pixel size larger (turning the other way one
+  smaller); after 30 px it must wrap back to 16 px and vice versa, and the monitor must log the
+  new height. Keyboard options `1`/`2`/`3` step and redraw the same page, proving the sizes are
   reachable both from the menu and from the knob. **Neither button may ever leave this
   default menu:** the aux button must be ignored, and the encoder button must do nothing while
   every height carries one source (released state); while a height registers more than one
   drawing source (development candidate review, fontsChoice.md decision D7) the title gains an
   `S:<n>/<m>` indicator and the encoder button only steps through the sources (source 1 is the
   shipping face). Typing `9` is the only way back to the main menu.
-- Pixel-height text API (heights 12..22 px): from the text tests (main menu `3`) enter `4`
-  Enter to open the pixel-height submenu (current height defaults to `14 px`, the recommended
+- Pixel-height text API (exposed heights 16, 17, 18, 19, 20, 22, 24, 26 and 30 px): from the
+  text tests (main menu `3`) enter `4`
+  Enter to open the pixel-height submenu (current height defaults to `18 px`, the recommended
   default; `9` returns to the text menu).
-  Acceptance per height - press `1` Enter to cycle the height (wraps after 22 to 12), and at
+  Acceptance per height - press `1` Enter to cycle the height through the exposed sizes (wraps
+  after 30 to 16), and at
   every height check:
-  1. The metrics line reports the documented advance (12:8, 13:8, 14:9, 15:10, 16:11, 17:11,
-     18:10, 19:11, 20:12, 21:12, 22:12 px) and cell height equal to the selected height
+  1. The metrics line reports the documented advance (16:11, 17:11, 18:10, 19:11, 20:12, 22:12,
+     24:14, 26:15, 30:17 px) and cell height equal to the selected height
      (ascent + descent rows; Regular and Bold share the advance).
   2. `2` Enter pages through the complete printable ASCII sample (32..126 plus the legibility
      line) in regular weight: every glyph visible, nothing clipped, uniform advance, stable
@@ -127,12 +130,12 @@ Estimates pending on the physical board (need measurement, not estimates, before
   per-draw glyph/raster scratch buffers; PSRAM fallback is configured for the engine's
   allocations);
 - first-draw and repeat-draw timings per height (calibration is cached per height/style, so
-  expect one calibration cost per height after boot) at 12, 14, 18 and 22 px on a full
+  expect one calibration cost per height after boot) at 16, 18, 24 and 30 px on a full
   meter-page refresh;
 - embedded versus LittleFS draw timings (the file face streams from flash per glyph load);
-- visual sweep at every height: `0O 1Il 5S gjpqy ,.;_ é ë ° €` (the legacy 6x8/8x12/9x16
-  cells and the `font_scale` 2..3 sizes double as the below-12 px reference, as 7 and 11 px
-  are outside the public pixel-height range);
+- visual sweep at every height: `0O 1Il 5S gjpqy ,.;_ é ë ° €` (the `font_scale` 1..3
+  sizes double as the legacy reference; the pixel-height API exposes 16..30 px, and requests
+  of 12..15 px draw at the snapped 16 px);
 - all four rotations with text, repeated `tft_ec11_init()`/`deinit()` cycles, and recovery
   after an unmounted filesystem, a missing asset and an allocation failure (no crash, errors
   reported, embedded source keeps working when `CONFIG_TFT_EC11_FONT_EMBED=y`).

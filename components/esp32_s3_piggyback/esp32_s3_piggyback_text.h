@@ -16,10 +16,11 @@ extern "C"
 #endif
 
 //-- Cell heights the engine can calibrate internally. The public pixel-height
-//-- API exposes only TFT_EC11_FONT_MIN_HEIGHT_PX..TFT_EC11_FONT_MAX_HEIGHT_PX
-//-- (12..22 px); the extra room below and above serves the compatibility
-//-- entry points (the legacy 6x8 cell is 8 rows tall, and the legacy scale
-//-- multiplies that cell up beyond the public range).
+//-- API serves requests in TFT_EC11_FONT_MIN_HEIGHT_PX..TFT_EC11_FONT_MAX_HEIGHT_PX
+//-- (12..30 px) and snaps them up to the exposed sizes of
+//-- TFT_EC11_FONT_HEIGHTS_PX (16..30 px); the extra room below and above
+//-- serves the compatibility scale entry points (cell 8 x scale px with
+//-- advance 6 x scale px for scale 1..3) and the calibration headroom.
 #define TFT_TEXT_MIN_HEIGHT_PX 6
 #define TFT_TEXT_MAX_HEIGHT_PX 40
 

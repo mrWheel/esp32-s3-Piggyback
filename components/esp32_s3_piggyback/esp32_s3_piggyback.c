@@ -17,7 +17,7 @@
 //-- Library version. Kept in exactly one place; the version travels with the
 //-- source file headers (Date/Build) and with idf_component.yml. Callers read
 //-- it through piggyBackVersion().
-static const char* PROG_VERSION = "v1.7.0";
+static const char* PROG_VERSION = "v1.7.1";
 
 static esp_lcd_panel_io_handle_t s_io;
 static esp_lcd_panel_handle_t s_panel;
@@ -360,12 +360,9 @@ esp_err_t tft_ec11_refresh(const uint16_t* fb)
 }
 
 //-- All text rendering runs on the FreeType backend
-//-- (esp32_s3_piggyback_text.c). The compatibility entry points keep their
-//-- established cell geometry through this metrics-only mapping: the legacy
-//-- enum faces keep the advance and cell height of their character matrix,
-//-- and the legacy scale keeps the 6x8 cell multiplied by the scale factor.
-static const uint8_t s_legacy_face_advance[] = {6, 8, 9};
-static const uint8_t s_legacy_face_cell_height[] = {8, 12, 16};
+//-- (esp32_s3_piggyback_text.c). The compatibility scale entry points keep
+//-- their established cell geometry through the engine's fixed-advance
+//-- mode: cell height 8 x scale px, advance 6 x scale px.
 
 esp_err_t tft_ec11_font_set_source(tft_ec11_font_style_t style,
                                    const tft_ec11_font_source_t* source)
@@ -469,24 +466,6 @@ esp_err_t tft_ec11_draw_text(int x, int y, size_t slots, const char* text)
   }
   return draw_text_freetype(x, y, text, slots, 8 * s_scale, 6 * s_scale,
                             TFT_EC11_FONT_STYLE_REGULAR, s_bg, s_fg);
-}
-
-esp_err_t tft_ec11_draw_text_font(int x, int y, const char* text, tft_ec11_font_t font,
-                                  uint16_t background, uint16_t foreground)
-{
-  return tft_ec11_draw_text_font_bold(x, y, text, font, background, foreground, false);
-}
-
-esp_err_t tft_ec11_draw_text_font_bold(int x, int y, const char* text, tft_ec11_font_t font,
-                                       uint16_t background, uint16_t foreground, bool bold)
-{
-  if (!text || (unsigned)font > (unsigned)TFT_EC11_FONT_9x16)
-  {
-    return ESP_ERR_INVALID_ARG;
-  }
-  return draw_text_freetype(
-      x, y, text, 0, s_legacy_face_cell_height[font], s_legacy_face_advance[font],
-      bold ? TFT_EC11_FONT_STYLE_BOLD : TFT_EC11_FONT_STYLE_REGULAR, background, foreground);
 }
 
 esp_err_t tft_ec11_draw_text_px(int x, int y, const char* text, int height_px, uint16_t background,

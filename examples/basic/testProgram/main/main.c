@@ -481,40 +481,75 @@ static const char* font_sample_lines[] = {" !\"#$%&'()*+,-./012345678", ":;<=>?@
                                           "PQRSTUVWXYZ[\\]^_`abcdefgh", "ijklmnopqrstuvwxyz{|}~",
                                           "0123456789 0O 1Il 5S 8B gjpqy ,.:;!? _@"};
 
-static const uint8_t font_face_cell_heights[] = {8, 12, 16};
-
 #define FONT_SAMPLE_MAX_SEGMENTS 32
 
-//-- Standard overview screen: one line per native face, each drawn in its
-//-- own face, listing the cell matrix codes from top to bottom.
-static void draw_font_matrix_overview(void)
+//-- The legacy scale steps of the compatibility API (cell 8 x scale px tall,
+//-- advance 6 x scale px) with one legibility sample per step sized to fit
+//-- the 240 px width.
+static const uint8_t overview_scales[] = {1, 2, 3};
+static const char* overview_samples[] = {"0123456789 0O 1Il 5S", "0123456789 0O 1Il", "0123456789"};
+
+//-- Standard overview screen: one line per scale step, each line drawn at
+//-- its own scale in the fixed-advance compatibility mode.
+static void draw_scale_overview(void)
 {
-  static const char* matrix_names[] = {"6x8", "8x12", "9x16"};
   tft_ec11_text_style_t style = tft_ec11_get_text_style();
   int y = 0;
 
   tft_ec11_clear();
-  for (size_t i = 0; i < sizeof(matrix_names) / sizeof(matrix_names[0]); i++)
+  for (size_t i = 0; i < sizeof(overview_scales) / sizeof(overview_scales[0]); i++)
   {
-    tft_ec11_draw_text_font(0, y, matrix_names[i], (tft_ec11_font_t)i, style.background,
-                            style.foreground);
-    y += font_face_cell_heights[i];
+    tft_ec11_draw_text_styled(0, y, overview_samples[i], style.background, overview_scales[i],
+                              style.foreground);
+    y += 8 * overview_scales[i];
   }
 }
 
-//-- Pixel-height text API demo (12..22 px). The demo always draws with a
-//-- high-contrast white-on-black pair so the small counters in 8, e and a
-//-- can be judged fairly, regular versus bold.
+//-- Pixel-height text API demo (exposed sizes 16..30 px). The demo always
+//-- draws with a high-contrast white-on-black pair so the small counters in
+//-- 8, e and a can be judged fairly, regular versus bold.
 #define PX_SAMPLE_LINE "0123456789 0O 1Il 5S 8B gjpqy ,.:;!? _@"
 
 //-- The size label on top of the pixel-size browser is always drawn with
-//-- the 15 px face, whatever size the sample below it uses.
-#define PX_BROWSER_TITLE_HEIGHT_PX 15
+//-- the 16 px face (the smallest exposed height), whatever size the sample
+//-- below it uses.
+#define PX_BROWSER_TITLE_HEIGHT_PX 16
 
 //-- Every pixel-height face fills its whole cell (descenders reach the
 //-- last row), so the browser adds its own spacing between the title and
 //-- the character rows and between rows.
 #define PX_BROWSER_LINE_SPACING_PX 2
+
+//-- The pixel heights the component exposes; the browser and the height menu
+//-- step through this list (TFT_EC11_FONT_HEIGHTS_PX from the public header).
+static const int px_supported_heights[] = TFT_EC11_FONT_HEIGHTS_PX;
+
+//-- One step through the exposed heights (wrapping at both ends), used by the
+//-- encoder browser and the height menu alike. An unknown current height
+//-- restarts the walk at the first exposed size.
+static int px_step_height(int height_px, int direction)
+{
+  const int count = (int)(sizeof(px_supported_heights) / sizeof(px_supported_heights[0]));
+  int index = -1;
+  for (int i = 0; i < count; i++)
+  {
+    if (px_supported_heights[i] == height_px)
+    {
+      index = i;
+      break;
+    }
+  }
+  if (index < 0)
+  {
+    return px_supported_heights[0];
+  }
+  index = (index + direction) % count;
+  if (index < 0)
+  {
+    index += count;
+  }
+  return px_supported_heights[index];
+}
 
 static void draw_px_sample(int height_px, bool bold)
 {
@@ -778,47 +813,43 @@ static void draw_px_browser_page(int height_px, int source_index)
 }
 
 //-- One step of the all-characters pixel-size browser: the size label is
-//-- drawn top-left with the 15 px cell and every printable character below
-//-- it at the new height. The heights wrap (after the largest comes the
-//-- smallest and vice versa) and a new height starts at the shipping
+//-- drawn top-left with the 16 px cell and every printable character below
+//-- it at the new height. The exposed heights wrap (after the largest comes
+//-- the smallest and vice versa) and a new height starts at the shipping
 //-- source again. Used by both the rotary encoder and the menu, so the
 //-- font sizes can be reviewed from the console and from the knob alike.
 static void px_browser_step(int* height_px, int* source_index, int direction)
 {
-  *height_px += direction;
-  if (*height_px > TFT_EC11_FONT_MAX_HEIGHT_PX)
-  {
-    *height_px = TFT_EC11_FONT_MIN_HEIGHT_PX;
-  }
-  else if (*height_px < TFT_EC11_FONT_MIN_HEIGHT_PX)
-  {
-    *height_px = TFT_EC11_FONT_MAX_HEIGHT_PX;
-  }
+  *height_px = px_step_height(*height_px, direction);
   *source_index = 0;
   draw_px_browser_page(*height_px, *source_index);
   printf("Pixel height: %d px (source 1/%d)\n", *height_px,
          tft_ec11_font_px_source_count(*height_px));
 }
 
-//-- Height selector for the pixel-height API: defaults to 14 px (the
-//-- recommended starting size) and cycles 14 -> 22 -> 14 in order.
+//-- Height selector for the pixel-height API: defaults to 18 px (the
+//-- recommended starting size) and cycles through the exposed heights
+//-- 16 -> 17 -> ... -> 30 -> 16.
 static void px_height_menu(void)
 {
-  static int px_height = 14;
+  static int px_height = TFT_EC11_FONT_DEFAULT_HEIGHT_PX;
+  const int height_count = (int)(sizeof(px_supported_heights) / sizeof(px_supported_heights[0]));
 
   while (true)
   {
     tft_ec11_font_metrics_t metrics;
     bool metrics_ok = (tft_ec11_get_font_metrics_px(px_height, &metrics) == ESP_OK);
     printf("\n=== PIXEL HEIGHT TEXT API %d..%d px (current %d px) ===\n"
-           "1  next pixel height (12..22, default 14)\n"
+           "1  next pixel height (%d..%d, default %d)\n"
            "2  full ASCII sample regular\n"
            "3  full ASCII sample BOLD\n"
            "4  comparison lines + reference blocks (cell height check)\n"
            "5  replace a long label with a short one (metrics + fill_rect)\n"
            "6  text clipped at the screen edges\n"
            "9  return to the text menu\n",
-           TFT_EC11_FONT_MIN_HEIGHT_PX, TFT_EC11_FONT_MAX_HEIGHT_PX, px_height);
+           px_supported_heights[0], px_supported_heights[height_count - 1], px_height,
+           px_supported_heights[0], px_supported_heights[height_count - 1],
+           TFT_EC11_FONT_DEFAULT_HEIGHT_PX);
     if (metrics_ok)
     {
       printf("Metrics %d px: advance %u px, cell height %u px\n", px_height,
@@ -834,8 +865,7 @@ static void px_height_menu(void)
     switch (choice)
     {
     case '1':
-      px_height =
-          (px_height >= TFT_EC11_FONT_MAX_HEIGHT_PX) ? TFT_EC11_FONT_MIN_HEIGHT_PX : px_height + 1;
+      px_height = px_step_height(px_height, 1);
       printf("Pixel height: %d px\n", px_height);
       break;
     case '2':
@@ -862,7 +892,7 @@ static void px_height_menu(void)
   }
 }
 
-//-- Legacy text settings (faces, colours, scale and position) plus the
+//-- Legacy text settings (colours, scale and position) plus the
 //-- custom-text draw. The selection is static, so it stays active across
 //-- the text menu visits (also while the browser owns the encoder).
 static void text_settings_menu(void)
@@ -876,7 +906,6 @@ static void text_settings_menu(void)
   static size_t text_color_index = 0;
   static size_t background_index = 0;
   static uint8_t font_scale = 1;
-  static tft_ec11_font_t font_face = TFT_EC11_FONT_6x8;
   static int text_x = 0;
   static int text_y = 0;
   char line[64];
@@ -900,7 +929,7 @@ static void text_settings_menu(void)
         break;
       }
     }
-    printf("\n0  standard overview matrix sizes (all faces)\n"
+    printf("\n0  standard overview (scale 1-3 samples)\n"
            "1  background: %s\n"
            "2  font size: %u\n"
            "3  font color: %s\n"
@@ -967,15 +996,7 @@ static void text_settings_menu(void)
       fsync(STDOUT_FILENO);
       if (read_line(line, sizeof(line)))
       {
-        if (font_face == TFT_EC11_FONT_6x8)
-        {
-          tft_ec11_draw_text_simple(text_x, text_y, line);
-        }
-        else
-        {
-          tft_ec11_draw_text_font(text_x, text_y, line, font_face, style.background,
-                                  style.foreground);
-        }
+        tft_ec11_draw_text_simple(text_x, text_y, line);
       }
       break;
     }
@@ -985,8 +1006,8 @@ static void text_settings_menu(void)
              text_color_names[text_color_index], text_x, text_y);
       break;
     case '0':
-      draw_font_matrix_overview();
-      puts("Standard overview: matrix codes from top to bottom, each line in its own face");
+      draw_scale_overview();
+      puts("Standard overview: one sample per scale step (1-3), each line in its own scaled cell");
       break;
     case '9':
       return;
@@ -999,17 +1020,17 @@ static void text_settings_menu(void)
 
 //-- Text submenu (startup default): a live mode in which the serial menu
 //-- stays constantly active while the rotary encoder loops through the
-//-- all-characters pages of every pixel height (12..22 px). A turn steps
-//-- to the next/previous height (wrapping at the ends); the same stepping
-//-- is available from the menu, so the font sizes can be reviewed from the
-//-- console and from the knob alike. Neither physical button can ever
-//-- leave this default menu: the encoder button only steps through the
+//-- all-characters pages of every exposed pixel height (16..30 px). A turn
+//-- steps to the next/previous height (wrapping at the ends); the same
+//-- stepping is available from the menu, so the font sizes can be reviewed
+//-- from the console and from the knob alike. Neither physical button can
+//-- ever leave this default menu: the encoder button only steps through the
 //-- registered sources when one height has several (development candidate
 //-- review, fontsChoice.md D7) and does nothing otherwise, and the aux
 //-- button is ignored here. Typing 9 is the only way back to the main menu.
 static void text_tests_menu(bool draw_on_entry)
 {
-  static int px_height = TFT_EC11_FONT_MIN_HEIGHT_PX;
+  static int px_height = TFT_EC11_FONT_DEFAULT_HEIGHT_PX;
   static int source_index = 0;
   bool show_menu = true;
 
@@ -1028,11 +1049,11 @@ static void text_tests_menu(bool draw_on_entry)
     if (show_menu)
     {
       printf("\n=== TEXT TESTS === (current pixel height %d px)\n"
-             "1  pixel height next + show all characters (12..22 px)\n"
+             "1  pixel height next + show all characters (16..30 px)\n"
              "2  pixel height previous + show all characters\n"
              "3  show all characters at the current pixel height\n"
              "4  pixel-height API tests (samples, blocks, replace, clipping)\n"
-             "5  legacy text settings and custom text (6x8, 8x12, 9x16)\n"
+             "5  legacy text settings and custom text (scale 1-3)\n"
              "6  text overwrite / no-wrap test\n"
              "7  right-edge clipping test\n"
              "8  font size 2 sample\n"
@@ -1272,7 +1293,7 @@ void app_main(void)
   menu();
 
   //-- Startup default: the text tests with the all-characters page shown
-  //-- (size label in 15 px top-left, every character below it). The rotary
+  //-- (size label in 16 px top-left, every character below it). The rotary
   //-- encoder loops through the font sizes while the menu keeps working;
   //-- neither the aux button nor the encoder button can ever leave this
   //-- default menu - typing 9 is the way back to the main menu.

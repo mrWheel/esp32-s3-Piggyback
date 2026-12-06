@@ -32,6 +32,27 @@ extern const uint8_t tft_font_embed_bold_end[] asm("_binary_dejavu_sans_mono_bol
 //-- repertoire stops being readable and the size is reported unsupported.
 #define TEXT_MIN_PPEM 4
 
+//-- The pixel heights the public pixel-height API exposes (from the public
+//-- header); every other requestable height snaps up to the next one.
+static const int s_supported_heights[TFT_EC11_FONT_HEIGHT_COUNT_PX] = TFT_EC11_FONT_HEIGHTS_PX;
+
+//-- Snap one requestable pixel height to the smallest exposed height at or
+//-- above it: 12..15 -> 16, 21 -> 22, 23 -> 24, 25 -> 26, 27..29 -> 30.
+//-- Callers validate the request range (TFT_EC11_FONT_MIN_HEIGHT_PX..
+//-- TFT_EC11_FONT_MAX_HEIGHT_PX) first; the -1 result only guards a future
+//-- range/table mismatch and is reported as ESP_ERR_INVALID_ARG.
+static int text_snap_height(int height_px)
+{
+  for (int i = 0; i < TFT_EC11_FONT_HEIGHT_COUNT_PX; i++)
+  {
+    if (s_supported_heights[i] >= height_px)
+    {
+      return s_supported_heights[i];
+    }
+  }
+  return -1;
+}
+
 //-- Declared repertoire: printable ASCII plus the Dutch accented Latin
 //-- letters and the UI symbols listed in the component README. Anything
 //-- outside this set (and anything malformed) renders the fallback box.
@@ -587,6 +608,12 @@ esp_err_t piggy_text_metrics(int height_px, tft_ec11_font_style_t style,
   {
     return ESP_ERR_INVALID_ARG;
   }
+  int snapped = text_snap_height(height_px);
+  if (snapped < 0)
+  {
+    return ESP_ERR_INVALID_ARG;
+  }
+  height_px = snapped;
   if (!engineLock())
   {
     return ESP_ERR_NO_MEM;
@@ -608,10 +635,30 @@ esp_err_t piggy_text_metrics(int height_px, tft_ec11_font_style_t style,
 esp_err_t piggy_text_measure(const char* text, int cell_height_px, tft_ec11_font_style_t style,
                              int fixed_advance_px, size_t* glyph_count, int* width_px)
 {
-  if (!text || (unsigned)style >= TFT_EC11_FONT_STYLE_COUNT ||
-      cell_height_px < TFT_TEXT_MIN_HEIGHT_PX || cell_height_px > TFT_TEXT_MAX_HEIGHT_PX ||
-      fixed_advance_px < 0 || fixed_advance_px > INT8_MAX)
+  if (!text || (unsigned)style >= TFT_EC11_FONT_STYLE_COUNT || fixed_advance_px < 0 ||
+      fixed_advance_px > INT8_MAX)
   {
+    return ESP_ERR_INVALID_ARG;
+  }
+  if (fixed_advance_px == 0)
+  {
+    //-- Public pixel-height path: requestable range, snapped up to the next
+    //-- exposed size (12..15 -> 16, 21 -> 22, 23 -> 24, 25 -> 26, 27..29 -> 30).
+    if (cell_height_px < TFT_EC11_FONT_MIN_HEIGHT_PX ||
+        cell_height_px > TFT_EC11_FONT_MAX_HEIGHT_PX)
+    {
+      return ESP_ERR_INVALID_ARG;
+    }
+    int snapped = text_snap_height(cell_height_px);
+    if (snapped < 0)
+    {
+      return ESP_ERR_INVALID_ARG;
+    }
+    cell_height_px = snapped;
+  }
+  else if (cell_height_px < TFT_TEXT_MIN_HEIGHT_PX || cell_height_px > TFT_TEXT_MAX_HEIGHT_PX)
+  {
+    //-- Legacy compatibility mode: engine-internal cell range.
     return ESP_ERR_INVALID_ARG;
   }
   if (!engineLock())
@@ -736,13 +783,30 @@ esp_err_t piggy_text_draw(int x, int y, const char* text, size_t slots, int cell
                           int fixed_advance_px, tft_ec11_font_style_t style, uint16_t background,
                           uint16_t foreground)
 {
-  if (!text || !slots || (unsigned)style >= TFT_EC11_FONT_STYLE_COUNT)
+  if (!text || !slots || (unsigned)style >= TFT_EC11_FONT_STYLE_COUNT || fixed_advance_px < 0 ||
+      fixed_advance_px > INT8_MAX)
   {
     return ESP_ERR_INVALID_ARG;
   }
-  if (cell_height_px < TFT_TEXT_MIN_HEIGHT_PX || cell_height_px > TFT_TEXT_MAX_HEIGHT_PX ||
-      fixed_advance_px < 0 || fixed_advance_px > INT8_MAX)
+  if (fixed_advance_px == 0)
   {
+    //-- Public pixel-height path: requestable range, snapped up to the next
+    //-- exposed size (12..15 -> 16, 21 -> 22, 23 -> 24, 25 -> 26, 27..29 -> 30).
+    if (cell_height_px < TFT_EC11_FONT_MIN_HEIGHT_PX ||
+        cell_height_px > TFT_EC11_FONT_MAX_HEIGHT_PX)
+    {
+      return ESP_ERR_INVALID_ARG;
+    }
+    int snapped = text_snap_height(cell_height_px);
+    if (snapped < 0)
+    {
+      return ESP_ERR_INVALID_ARG;
+    }
+    cell_height_px = snapped;
+  }
+  else if (cell_height_px < TFT_TEXT_MIN_HEIGHT_PX || cell_height_px > TFT_TEXT_MAX_HEIGHT_PX)
+  {
+    //-- Legacy compatibility mode: engine-internal cell range.
     return ESP_ERR_INVALID_ARG;
   }
   if (!engineLock())

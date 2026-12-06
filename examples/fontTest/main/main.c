@@ -35,8 +35,8 @@ static const char* TAG = "font_test";
 #define FONT_BOLD_PATH FONT_MOUNT_POINT "/DejaVuSansMono-Bold.ttf"
 #define FONT_MISSING_PATH FONT_MOUNT_POINT "/does-not-exist.ttf"
 
-//-- The demo default cell height (the component default of 14 px).
-#define DEMO_HEIGHT_PX 14
+//-- The demo default cell height (the component default of 18 px).
+#define DEMO_HEIGHT_PX TFT_EC11_FONT_DEFAULT_HEIGHT_PX
 
 static void draw_sample(const char* caption)
 {
@@ -51,6 +51,9 @@ static void draw_sample(const char* caption)
            (unsigned)metrics.ascent_px, (unsigned)metrics.descent_px);
 
   tft_ec11_clear();
+  //-- The caption asks for the smallest requestable height; the engine snaps
+  //-- it up to the smallest exposed size (16 px, rows 4..19). The first
+  //-- sample line starts at y = 4 + 12 + 4 = 20, directly below the caption.
   ESP_ERROR_CHECK(tft_ec11_draw_text_style_px(4, 4, caption, TFT_EC11_FONT_MIN_HEIGHT_PX,
                                               TFT_EC11_FONT_STYLE_BOLD, TFT_EC11_BLACK,
                                               TFT_EC11_WHITE));
