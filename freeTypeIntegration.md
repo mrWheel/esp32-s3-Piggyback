@@ -2,13 +2,13 @@
 
 ## Objective
 
-Use the ESP Component Registry package `espressif/freetype` to render standard monospaced TrueType fonts at runtime on the existing ST7789 display. Support only Regular and Bold through separate font faces. Exercise both in the hardware example. Support every integer cell height from 10 to 22 physical TFT pixels, with 12 px as the example default. Design the API to allow a wider validated range later.
+Use the ESP Component Registry package `espressif/freetype` to render standard monospaced TrueType fonts at runtime on the existing ST7789 display. Support only Regular and Bold through separate font faces. Exercise both in the hardware example. Support every integer cell height from 12 to 22 physical TFT pixels, with 14 px as the example default. Design the API to allow a wider validated range later.
 
 The reference is Piggyback component version 1.6.3, ESP-IDF 6.0.2 or newer. Confirm the working tree and read its repository instructions before editing. Follow the project’s Allman style and keep comments and documentation in English.
 
 ## Remove the existing font engine
 
-The existing component initializes the ST7789 via `esp_lcd`, owns the panel transfer state, and stages RGB565 pixels in a DMA-capable buffer of 320 × 16 × 2 bytes. The current `tft_ec11_draw_text_px()` path resolves a native bitmap strike for 11-22 px and uses fixed advances, explicit ascent and descent, and opaque background painting. Its bold variant extends lit pixels one column to the right.
+The existing component initializes the ST7789 via `esp_lcd`, owns the panel transfer state, and stages RGB565 pixels in a DMA-capable buffer of 320 × 16 × 2 bytes. The current `tft_ec11_draw_text_px()` path resolves a native bitmap strike for 12-22 px and uses fixed advances, explicit ascent and descent, and opaque background painting. Its bold variant extends lit pixels one column to the right.
 
 FreeType is the sole font engine and a required dependency for text support. Delete `components/esp32_s3_piggyback/esp32_s3_piggyback_font.c`, the legacy font generator and generated previews under `tools/font_gen/`, and the old bitmap-specific checker under `tools/font_check/`. Inspect the current branch for any other copies or consumers. Delete every legacy bitmap table, strike lookup, row accessor, synthetic-bold routine and bitmap-only rendering branch. Remove all references from CMake, build scripts, examples and documentation. Remove old font assets and notices only where their corresponding assets are fully removed and no remaining distribution requires the notices. Reuse shared panel transfer, clipping and RGB565 drawing code. A bitmap produced at runtime by FreeType is part of the new renderer.
 

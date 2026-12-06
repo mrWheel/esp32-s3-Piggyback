@@ -1,4 +1,4 @@
-fileVersion: [1] - 05-12-2026 - 11:31
+fileVersion: [5] - 06-12-2026 - 09:23
 
 # esp32-s3-Piggyback - projectPrompt
 
@@ -155,15 +155,19 @@ esp32-s3-Piggyback/
 │       ├── idf_component.yml
 │       ├── include/
 │       │   └── esp32_s3_piggyback.h
-│       └── (implementation sources: display/ST7789 driving, built-in font, input handling)
+│       ├── assets/                  DejaVu Sans Mono Regular/Bold TTF + Bitstream Vera license
+│       │                             (embedded into the firmware by default via CMake)
+│       └── (implementation sources: display/ST7789 driving, FreeType text engine, input handling)
 ├── tools/
-│   ├── font_check/                  host-side glyph coverage check for the built-in faces
-│   └── font_gen/                    development-machine regeneration of the pixel-height faces
+│   └── font_check/                  host-side engine check (calibration, repertoire, contracts)
 └── examples/
     ├── displayTest/                 low-level display diagnostics
     ├── inputTest/                   encoder and push-button event diagnostics
     ├── sdcardTest/                  standalone SD card diagnostic menu (own main/, no
     │                                 dependency on the esp32_s3_piggyback component)
+    ├── fontTest/                    FreeType font-source walkthrough (embedded default,
+    │                                 LittleFS-provisioned /fonts partition, missing-file
+    │                                 fallback)
     └── basic/
         └── testProgram/             full interactive menu covering every public API function,
                                       plus a testProgram-only SD card diagnostic submenu
@@ -231,18 +235,30 @@ first, so redrawing shorter text at the same position leaves no stale characters
 uint8_t font_scale, uint16_t foreground)` draws with an explicit one-off style, without touching
 the global style.
 
+`tft_ec11_draw_text_styled_bold(int x, int y, const char *text, uint16_t background,
+uint8_t font_scale, uint16_t foreground, bool bold)` is the same call with a bold option:
+`bold = true` draws with the real Bold face of the reference family (glyph shapes come from the
+font, not from pixel duplication), `bold = false` keeps the Regular rendering; the scaled cell
+and advance geometry are unchanged.
+
 `tft_ec11_draw_text(int x, int y, size_t slot_chars, const char *text)` draws using the global
 style inside a fixed-width slot of `slot_chars` characters. The whole slot is cleared with the
 background color first, so it is safe for values whose length changes between updates.
 
 `tft_ec11_draw_text_font(int x, int y, const char *text, tft_ec11_font_t font, uint16_t background,
-uint16_t foreground)` draws using one of three native bitmap faces selected by `font`
+uint16_t foreground)` draws in one of three fixed cells selected by `font`
 (preferred cell-matrix names `TFT_EC11_FONT_6x8`, `TFT_EC11_FONT_8x12`, `TFT_EC11_FONT_9x16`;
 the legacy aliases `TFT_EC11_FONT_SMALL`, `TFT_EC11_FONT_MEDIUM` and `TFT_EC11_FONT_LARGE`
 map to the same values and must keep working) instead of a scale factor.
 Semantics mirror `tft_ec11_draw_text_styled()`: the cleared area is exactly
 (glyph count x advance width) x cell height, the advance includes the normal 1 px
-inter-character gap, and no glyph is ever interpolated, blended, or stretched.
+inter-character gap, and the glyph ink comes from the FreeType-rendered declared font
+(hinted monochrome, fitted into the fixed cell; never stretched or interpolated).
+
+`tft_ec11_draw_text_font_bold(int x, int y, const char *text, tft_ec11_font_t font, uint16_t background,
+uint16_t foreground, bool bold)` mirrors `tft_ec11_draw_text_styled_bold()` for the fixed-cell
+faces: `bold = true` draws with the real Bold face at the same cell height and advance,
+`bold = false` keeps the Regular rendering.
 
 Invariants that apply to every drawing function:
 
@@ -286,83 +302,79 @@ Both the encoder button and the auxiliary button use the same classification mod
 independently configurable thresholds and use proper debounce handling.
 
 
-## Built-in font
+## Text engine (FreeType)
 
 Documented here as the current source of truth for character/text behavior (implemented in
-`esp32_s3_piggyback_font.c` and `esp32_s3_piggyback.c`).
+`esp32_s3_piggyback_text.c`/.h plus the public wrappers in `esp32_s3_piggyback.c`).
 
-Three native bitmap faces are available through `tft_ec11_draw_text_font()`; each face stores its
-own glyph bitmaps and is drawn pixel-accurate at its own size (never scaled, blended, or
-interpolated). All faces cover printable ASCII 32..126. Each face has one obvious row-access
-function in `esp32_s3_piggyback_font.c`:
+All drawing runs through the `espressif/freetype` component (pinned `==2.15.0` in
+`idf_component.yml`) rendering **DejaVu Sans Mono Regular and Bold**, hinted and monochrome
+(`FT_LOAD_TARGET_MONO` / `FT_RENDER_MODE_MONO`). The public entry points and their established
+geometry are unchanged; only the glyph shapes come from the font now.
 
-	●	SMALL  (5x7 glyph, 6x8 cell): `tft_ec11_font_row()` — the original procedural 5x7 font
-	  (procedural tables kept), exposed as a face; visuals identical to the legacy API at
-	  scale 1; lowercase folds to uppercase;
-	●	MEDIUM (7x12 glyph, 8x12 cell): `tft_ec11_font_medium_row()` — hand-tuned glyph data
-	  (not a stretched 5x7) with real descenders for g j p q y and comma/quotes/semicolon
-	  below the baseline, so text looks typeset;
-	●	LARGE  (8x16 glyph, 9x16 cell; alias of `TFT_EC11_FONT_9x16`): `tft_ec11_font_large_row()`
-	  — the classic public-domain IBM VGA 8x16 ASCII font (row-major VGA8x16 data as shipped in
-	  the Linux kernel `lib/fonts/font_8x16.c`), with true descenders and full punctuation;
-	(there are no XLARGE/XXLARGE faces: the Terminus-based 13x24/17x32 faces were removed
-	with the pixel-height rework decided in fontsChoice.md; the enum keeps only the three
-	faces above)
+	●	`tft_ec11_draw_text_font()` keeps the three legacy cells with their fixed advances:
+	  6x8 (advance 6), 8x12 (advance 8) and 9x16 (advance 9). The engine calibrates a pixel
+	  size whose rendered ink of the declared repertoire fits the cell and advance exactly.
+	●	`tft_ec11_get_font_metrics_px()`, `tft_ec11_get_font_metrics_style_px()`,
+	  `tft_ec11_measure_text_px()`, `tft_ec11_draw_text_px()`, `tft_ec11_draw_text_px_bold()`
+	  and `tft_ec11_draw_text_style_px()` form the pixel-height API: integer cell heights
+	  **12..22 px inclusive, 14 px example/recommended default**; heights outside the public
+	  range return `ESP_ERR_INVALID_ARG`. The cell splits into `ascent_px + descent_px ==
+	  cell_height_px` with the baseline on row `ascent_px - 1`; descenders (g j p q y , ; _)
+	  use the descent rows. Regular and Bold share one advance per height so mixed-style
+	  tables stay aligned. Metrics queries work before `tft_ec11_init()`.
+	●	Bold is the real Bold face (`TFT_EC11_FONT_STYLE_BOLD`, `bold = true`); a requested
+	  Bold is never served by Regular. The bold flags live on
+	  `tft_ec11_draw_text_styled_bold()`, `tft_ec11_draw_text_font_bold()` and
+	  `tft_ec11_draw_text_px_bold()`; `tft_ec11_draw_text_style_px()` takes the style
+	  explicitly, and the plain entry points are thin Regular wrappers.
+	●	The legacy scale API (`tft_ec11_set_text_style`, `tft_ec11_draw_text_styled` and
+	  friends) keeps its established geometry: cell height `8 x scale`, advance `6 x scale`
+	  (scale 1..3); glyph ink comes from the engine at the scaled size.
+	●	`tft_ec11_font_px_source_count()` / `tft_ec11_font_px_select_source()` are inert
+	  development hooks of the retired pixel-size browser (fontsChoice.md decision D7): the
+	  released component ships exactly one drawing source per height (the configured face),
+	  the count returns 1 for a public pixel height (12..22) and 0 otherwise, and the select
+	  call is a no-op.
 
-Faces are named after their character cell (matrix); callers should prefer the
-`TFT_EC11_FONT_<matrix>` names (`6x8`, `8x12`, `9x16`). The legacy size names
-`TFT_EC11_FONT_SMALL`/`MEDIUM`/`LARGE` remain available as enum aliases for backwards
-compatibility.
+Declared character repertoire (enforced at calibration time; a face that cannot render any of
+it is rejected with `ESP_ERR_NOT_SUPPORTED` instead of silently dropping glyphs):
 
-Beside the native faces there is an independent pixel-height text API:
-`tft_ec11_get_font_metrics_px()`, `tft_ec11_draw_text_px()` and `tft_ec11_draw_text_px_bold()`
-select a bitmap strike by requested glyph-canvas height, 11..20 px inclusive (11 px is the
-recommended default size; the former 10 px face was dropped as unreadable and returns
-`ESP_ERR_INVALID_ARG`). Every character of one face shares its baseline, cell height and
-monospaced advance (the advance includes the spacing columns); the cell splits into ascent +
-descent rows with the descenders (g j p q y , ; and the underscore on the 12..20 px faces)
-using the descent rows, and the same UTF-8/Latin-1 accent folding and hollow-box fallback
-apply. All ten faces are original bitmap strikes authored for exactly their own pixel grids
-(no third-party font data, no scaling and no row enlargement); the artwork and the self
-checks live in the deterministic generator `tools/font_gen/generate_font_sizes.py`, with
-review contact sheets in `tools/font_gen/out/`.
+	●	printable ASCII 32..126, space included (blank cell);
+	●	the Dutch Latin-1 accented letters (À Á Â Ã Ä Å È É Ê Ë Ì Í Î Ï Ñ Ò Ó Ô Õ Ö Ø Ù Ú Û Ü Ý
+	  and their lowercase equivalents) as **real accent glyphs** - the old fold-onto-base
+	  behaviour is gone; `Æ Ð × Þ ß` stay outside the declared set;
+	●	`°` (U+00B0) and `€` (U+20AC).
 
-The legacy scale-based API (`tft_ec11_draw_text_styled()` and friends) scales only the 5x7
-face and must keep producing pixel-identical output at scale 1 and 2.
+Text encoding (identical to the drawing path of every entry point):
 
-`tools/font_check/font_check.c` is a host-side coverage check: it compiles the font source with
-the host compiler and prints every glyph of every face for ASCII 32..126, failing if a face is
-missing pixels for a printable character.
+	●	text passed to the drawing API is UTF-8; 1-, 2- and 3-byte sequences decode to one
+	  code point (so accents and `€` draw real glyphs);
+	●	malformed bytes and 4-byte sequences render as the hollow-box fallback glyph, one box
+	  per byte (legacy parity);
+	●	the decoded glyph count (not the raw byte length) determines the cleared/redrawn
+	  width, so accented text does not clear more background than necessary.
 
-Legacy 5x7 character coverage (unchanged):
+Font sources (contract):
 
-	●	fixed 5x7 pixel glyphs, monospace, scaled via the integer `font_scale` text style value;
-	●	digits 0-9, letters A-Z (lowercase a-z folded to uppercase before lookup), space;
-	●	punctuation: `! " # $ % & ' ( ) * + , - . / : ; < = > ? @ [ \ ] ^ _ ` { | } ~`;
-	●	any other byte falls back to a generic placeholder glyph (a filled box outline) instead
-		of failing.
+	●	default: the DejaVu Sans Mono TTF pair linked into the firmware
+	  (`components/esp32_s3_piggyback/assets/`, Kconfig `TFT_EC11_FONT_EMBED` default `y`,
+	  `target_add_binary_data`, opened with `FT_New_Memory_Face` - no RAM copy);
+	●	`tft_ec11_font_set_source(style, source)` overrides one style with a VFS path
+	  (`FT_New_Face`) or a caller-owned memory buffer; `NULL` restores the default;
+	●	the **application owns VFS mount/unmount**; the engine never mounts, creates or
+	  formats a filesystem; faces opened from a file borrow it until the source changes or
+	  `tft_ec11_font_deinit()` releases them (unmount only afterwards);
+	●	a failed source change is rolled back: the previous source stays active; with
+	  embedding enabled the embedded face of the same style is the fallback, otherwise
+	  `ESP_ERR_NOT_FOUND` propagates;
+	●	assets are validated (monospaced flag, declared repertoire) when first opened.
 
-Accented letters:
-
-	●	accented Latin-1 letters (e.g. À Á Â Ã Ä Å, È É Ê Ë, Ì Í Î Ï, Ñ, Ò Ó Ô Õ Ö Ø, Ù Ú Û Ü, Ý
-		and their lowercase equivalents) are folded onto their unaccented base letter (e.g.
-		á -> A) instead of being drawn with a dedicated accent glyph;
-	●	letters without a defined base-letter mapping (e.g. æ, ß, ð, þ) are not folded and render
-		as the generic placeholder glyph.
-
-Text encoding:
-
-	●	text passed to the drawing API (`tft_ec11_draw_text*`) is UTF-8;
-	●	accented Latin-1 letters are encoded in UTF-8 as a 2-byte sequence (lead byte
-		`0xC2`/`0xC3`); the drawing code decodes such sequences into a single Latin-1 code point
-		before the font lookup runs;
-	●	other multi-byte UTF-8 sequences (3- and 4-byte) are not decoded and render as the
-		generic placeholder glyph, one glyph per lead byte;
-	●	the number of glyphs actually rendered (not the raw UTF-8 byte length) determines the
-		width of the region cleared/redrawn, so accented text does not clear more background
-		than necessary.
-
-
+`tools/font_check/font_check.c` is the host-side check: it compiles the real engine
+(`-DTFT_EC11_HOST_TEST`, host shims in `tools/font_check/host_shim/`) against FreeType and
+verifies exact-cell calibration per height/style, the shared advance, repertoire ink per
+height, UTF-8 parity, the legacy face/scale geometry, clipping, argument validation and the
+source-rollback rules. `font_check -dump <height>` prints ASCII art for visual review.
 
 ## Kconfig options
 
@@ -387,6 +399,7 @@ TFT_EC11_ENCODER_TRANSITIONS   Quadrature transitions per detent    default 4  (
 TFT_EC11_DEBOUNCE_MS           Button debounce (ms)                default 30  (5-200)
 TFT_EC11_MEDIUM_MS             Medium press boundary (ms)          default 450  (100-3000)
 TFT_EC11_LONG_MS               Long press boundary (ms)            default 900  (200-10000)
+TFT_EC11_FONT_EMBED            Embed the DejaVu Sans Mono assets   default y
 ```
 
 Do not expose fixed ST7789 protocol constants (opcodes, mandatory init sequence values) as
@@ -431,7 +444,7 @@ Prints encoder and button events to UART (e.g. `ENCODER steps=+1`, `ENCODER_BUTT
 
 Standalone SD card diagnostic, structured like `displayTest`/`inputTest` (own `main/`,
 `CMakeLists.txt`, `sdkconfig.defaults`), independent of the `esp32_s3_piggyback` component and
-its own project. Presents the same numbered menu as testProgram's `M` submenu (Initialize
+its own project. Presents the same numbered menu as testProgram's SD card submenu (Initialize
 SDcard, Format SDcard, Write Testfile, Append Testfile, Read TestFile, Exit), built from its own
 copy of `sd_card_test.c`/`sd_card_test.h`. Uses the same board SD card pins/SPI bus documented
 under the testProgram SD card diagnostic submenu below.
@@ -439,22 +452,35 @@ under the testProgram SD card diagnostic submenu below.
 ### basic/testProgram
 
 Demonstrates every public component function through an interactive USB Serial/JTAG menu.
-Commands are single letters A-Z, case-insensitive, executed only after Enter; the prompt and
-every typed character are echoed immediately and flushed so the prompt stays visible while
-waiting for input. An empty line redraws the menu instead of exiting.
+Commands are numbers, executed only after Enter; the prompt and every typed character are
+echoed immediately and flushed so the prompt stays visible while waiting for input. Entering
+no digit redraws the menu instead of exiting. The main menu is in English and groups the tests
+into submenus; all output text is English as well.
 
-Menu highlights: `A`-`D` draw one exact corner each; `E`/`F` draw eight numbered/color-named
-stripes; `H` cycles rotation (default `3`) and reports the new width/height; `I` cycles the
-background color; `J` opens a numeric text-settings submenu (background, font size, font color,
-x/y position, enter text, show settings) that echoes each choice and only acts after Enter;
-`P`/`Q` toggle raw panel inversion for diagnosing incorrect panel behavior (expected production
-setting: `Q` / INV ON); `U`/`V`/`W`/`X` listen for rotate/encoder-button/aux-button/all events for
-a fixed duration; `Z` runs a combined self-test. The menu demonstrates that changing one field
-never redraws the entire screen.
+Menu layout (inside every submenu `9` always returns to the main menu): `1` position submenu
+(corner blocks A-D individually or all four, rotation step that reports the new width/height);
+`2` colour submenu (vertical stripes `V1..V8`, horizontal stripes `H1..H8`, colour reference
+with expected order, background color cycle + clear, raw panel inversion off/on for diagnosing
+incorrect panel behavior - expected production setting inversion on - full-screen framebuffer
+refresh and the partial-update test); `3` text submenu - the startup default - a live mode in
+which the serial menu stays constantly active while the rotary encoder loops through the
+all-characters pages of every pixel height (size label drawn top-left in 15 px, every
+printable ASCII character below it, wrapping through 12..22 px); keyboard options `1`/`2`/`3`
+step and redraw the same page (the sizes are reachable from the menu and from the knob
+alike), `4` opens the pixel-height API tests (full ASCII samples regular/bold, exact-cell
+reference blocks, label replacement, edge clipping) and `5` the legacy text-settings submenu
+(faces, background, font size, font color, x/y position, enter text, show settings); neither
+the aux button nor the encoder button can ever leave this default menu - the encoder button
+only steps through the registered drawing sources when one height has several, the aux button
+is ignored, and typing `9` is the only way back; `4` SD card submenu; `5` other submenu
+(events check: a live monitor until Enter that prints `Pressed`, `Released Short/Medium/Long`
+with the measured duration for both buttons and `Encoder turn left/right n steps`; backlight
+off/on (5 s); clear screen; dimensions and current text style; combined self-test). The text
+menu demonstrates that changing one field never redraws the entire screen.
 
 #### SD card diagnostic submenu (testProgram-only)
 
-Command `M` opens a numbered SD card submenu (`sd_card_test.c`/`sd_card_test.h`). This is a
+Main-menu option `4` opens a numbered SD card submenu (`sd_card_test.c`/`sd_card_test.h`). This is a
 deliberate, explicitly requested exception scoped to the test program only: SD card handling
 remains a non-goal of the reusable `esp32_s3_piggyback` component and is not exposed through its
 public header.

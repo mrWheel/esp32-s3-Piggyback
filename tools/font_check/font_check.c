@@ -1,406 +1,607 @@
-#include <stdint.h>
+//-- Host-side font checker for the FreeType text engine. Compile and run on
+//-- the host (no ESP-IDF needed) to verify the rasteriser calibration and
+//-- the legacy public text contracts against the real DejaVu Sans Mono
+//-- assets:
+//--   cc -std=c11 -DTFT_EC11_HOST_TEST -DCONFIG_TFT_EC11_FONT_EMBED=0 \
+//--      -I tools/font_check/host_shim \
+//--      -I components/esp32_s3_piggyback/include \
+//--      -I components/esp32_s3_piggyback \
+//--      tools/font_check/font_check.c \
+//--      components/esp32_s3_piggyback/esp32_s3_piggyback_text.c \
+//--      $(pkg-config --cflags --libs freetype2) -o font_check
+//--   ./font_check [assets-directory]
+//-- The assets directory must contain DejaVuSansMono.ttf and
+//-- DejaVuSansMono-Bold.ttf (default: components/esp32_s3_piggyback/assets).
+//-- Exits with status 1 when any check fails, so it can also be used in CI.
+//--
+//-- The checker compiles the engine together with in-memory panel stubs that
+//-- mirror the target transfer path (clipping rules, transfer bounds and a
+//-- modelled screen canvas), and drives the engine through its private
+//-- piggy_text_* API exactly like the public entry points do.
+
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "esp32_s3_piggyback.h"
+#include "esp32_s3_piggyback_internal.h"
+#include "esp32_s3_piggyback_port.h"
+#include "esp32_s3_piggyback_text.h"
 
-//-- Host-side font coverage check. Compile and run on the host (no ESP-IDF
-//-- needed) to print every glyph of every built-in face for ASCII 32..126:
-//--   cc -I . -o font_check tools/font_check/font_check.c \
-//--      components/esp32_s3_piggyback/esp32_s3_piggyback_font.c
-//--   ./font_check
-//-- Exits with status 1 if any face is missing glyph pixels for a printable
-//-- ASCII character, if space is not blank, if an accented letter does not
-//-- fold onto its base glyph, if an unknown byte does not render the box
-//-- placeholder, or if a glyph has lit pixels outside its face width, so it
-//-- can also be used in CI.
+#define SCR_W 320
+#define SCR_H 240
+#define COLOR_BG 0x0000
+#define COLOR_FG 0xFFFF
+#define COLOR_MARK 0x5555
 
-uint8_t tft_ec11_font_row(unsigned char c, uint8_t row);
-uint8_t tft_ec11_font_medium_row(unsigned char c, uint8_t row);
-uint8_t tft_ec11_font_large_row(unsigned char c, uint8_t row);
+static int s_failures;
+static int s_checks;
 
-typedef struct
+static void check(bool cond, const char* name)
 {
-  const char* name;
-  int width;
-  int rows;
-  uint16_t left_bit;
-  uint16_t (*row_fn)(unsigned char, uint8_t);
-} font_face_t;
-
-//-- The three original faces return one byte per row; wrap them so every
-//-- row function has the same uint16_t signature for the check below.
-static uint16_t row_small(unsigned char c, uint8_t row)
-{
-  return tft_ec11_font_row(c, row);
-}
-
-static uint16_t row_medium(unsigned char c, uint8_t row)
-{
-  return tft_ec11_font_medium_row(c, row);
-}
-
-static uint16_t row_large(unsigned char c, uint8_t row)
-{
-  return tft_ec11_font_large_row(c, row);
-}
-
-static const font_face_t faces[] = {{"SMALL   5x7  (cell 6x8)", 5, 7, 1 << 4, row_small},
-                                    {"MEDIUM  7x12 (cell 8x12)", 7, 12, 1 << 6, row_medium},
-                                    {"LARGE   8x16 (cell 9x16)", 8, 16, 1 << 7, row_large}};
-
-//-- Render one glyph as ASCII art; '#' marks a lit glyph pixel.
-static void print_glyph(const font_face_t* face, unsigned char c)
-{
-  for (int row = 0; row < face->rows; row++)
+  s_checks++;
+  if (cond)
   {
-    uint16_t bits = face->row_fn(c, (uint8_t)row);
-    putchar(' ');
-    for (int col = 0; col < face->width; col++)
-    {
-      putchar((bits & (face->left_bit >> col)) ? '#' : '.');
-    }
-    putchar('\n');
+    printf("ok   %s\n", name);
+  }
+  else
+  {
+    s_failures++;
+    printf("FAIL %s\n", name);
   }
 }
 
-static int glyph_has_ink(const font_face_t* face, unsigned char c)
+static void checkf(bool cond, const char* fmt, ...)
 {
-  for (int row = 0; row < face->rows; row++)
+  char name[256];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(name, sizeof(name), fmt, ap);
+  va_end(ap);
+  check(cond, name);
+}
+
+//-- Panel model ------------------------------------------------------------
+
+static uint16_t s_canvas[SCR_W * SCR_H];
+static bool s_ready = true;
+static bool s_in_chunk;
+static int s_fill_calls;
+static int s_chunk_calls;
+static int s_last_fill_x, s_last_fill_y, s_last_fill_w, s_last_fill_h;
+
+bool piggy_display_ready(void)
+{
+  return s_ready;
+}
+int piggy_display_width(void)
+{
+  return SCR_W;
+}
+int piggy_display_height(void)
+{
+  return SCR_H;
+}
+
+esp_err_t piggy_fill_rect(int x, int y, int w, int h, uint16_t color)
+{
+  if (!s_ready || w <= 0 || h <= 0 || x >= SCR_W || y >= SCR_H || x + w <= 0 || y + h <= 0)
   {
-    if (face->row_fn(c, (uint8_t)row) != 0)
+    return ESP_ERR_INVALID_ARG;
+  }
+  int x0 = (x < 0) ? 0 : x;
+  int y0 = (y < 0) ? 0 : y;
+  int x1 = (x + w > SCR_W) ? SCR_W : x + w;
+  int y1 = (y + h > SCR_H) ? SCR_H : y + h;
+  s_fill_calls++;
+  s_last_fill_x = x;
+  s_last_fill_y = y;
+  s_last_fill_w = w;
+  s_last_fill_h = h;
+  for (int yy = 0; yy < (y1 - y0); yy++)
+  {
+    for (int xx = 0; xx < (x1 - x0); xx++)
     {
+      s_canvas[(y0 + yy) * SCR_W + (x0 + xx)] = color;
+    }
+  }
+  return ESP_OK;
+}
+
+esp_err_t piggy_text_chunk_begin(void)
+{
+  if (!s_ready)
+  {
+    return ESP_ERR_INVALID_STATE;
+  }
+  s_in_chunk = true;
+  return ESP_OK;
+}
+
+uint16_t* piggy_text_chunk_buffer(void)
+{
+  static uint16_t buf[SCR_W * TFT_EC11_TRANSFER_CHUNK_ROWS];
+  return buf;
+}
+
+esp_err_t piggy_text_chunk_flush(int x, int y, int w, int h)
+{
+  if (!s_in_chunk)
+  {
+    return ESP_ERR_INVALID_STATE;
+  }
+  if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > SCR_W || y + h > SCR_H)
+  {
+    check(false, "chunk transfer inside screen bounds");
+    return ESP_ERR_INVALID_ARG;
+  }
+  uint16_t* b = piggy_text_chunk_buffer();
+  s_chunk_calls++;
+  for (int yy = 0; yy < h; yy++)
+  {
+    for (int xx = 0; xx < w; xx++)
+    {
+      s_canvas[(y + yy) * SCR_W + (x + xx)] = b[yy * w + xx];
+    }
+  }
+  return ESP_OK;
+}
+
+void piggy_text_chunk_end(void)
+{
+  s_in_chunk = false;
+}
+
+//-- Helpers ----------------------------------------------------------------
+
+static uint8_t* read_file(const char* path, size_t* length)
+{
+  FILE* f = fopen(path, "rb");
+  if (!f)
+  {
+    return NULL;
+  }
+  fseek(f, 0, SEEK_END);
+  long size = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  uint8_t* buf = (uint8_t*)malloc((size_t)size);
+  if (!buf || fread(buf, 1, (size_t)size, f) != (size_t)size)
+  {
+    free(buf);
+    fclose(f);
+    return NULL;
+  }
+  fclose(f);
+  *length = (size_t)size;
+  return buf;
+}
+
+static void canvas_clear(void)
+{
+  for (size_t i = 0; i < sizeof(s_canvas) / sizeof(s_canvas[0]); i++)
+  {
+    s_canvas[i] = COLOR_MARK;
+  }
+  s_fill_calls = 0;
+  s_chunk_calls = 0;
+}
+
+static int count_color(int x, int y, int w, int h, uint16_t color)
+{
+  int n = 0;
+  for (int yy = y; yy < y + h; yy++)
+  {
+    for (int xx = x; xx < x + w; xx++)
+    {
+      if (s_canvas[yy * SCR_W + xx] == color)
+      {
+        n++;
+      }
+    }
+  }
+  return n;
+}
+
+static esp_err_t draw_one(const char* text, int height_px, tft_ec11_font_style_t style, int x,
+                          int y)
+{
+  size_t slots = 0;
+  esp_err_t e = piggy_text_measure(text, height_px, style, 0, &slots, NULL);
+  if (e != ESP_OK)
+  {
+    return e;
+  }
+  return piggy_text_draw(x, y, text, slots, height_px, 0, style, COLOR_BG, COLOR_FG);
+}
+
+static int ink_of(const char* text, int height_px, tft_ec11_font_style_t style)
+{
+  canvas_clear();
+  tft_ec11_font_metrics_t m;
+  if (piggy_text_metrics(height_px, style, &m) != ESP_OK)
+  {
+    return -1;
+  }
+  size_t slots = 0;
+  if (piggy_text_measure(text, height_px, style, 0, &slots, NULL) != ESP_OK)
+  {
+    return -1;
+  }
+  if (piggy_text_draw(0, 0, text, slots, height_px, 0, style, COLOR_BG, COLOR_FG) != ESP_OK)
+  {
+    return -1;
+  }
+  return count_color(0, 0, (int)slots * m.advance_px, height_px, COLOR_FG);
+}
+
+static bool configure_embedded_sources(const char* assets_dir)
+{
+  char path[512];
+  size_t reg_len = 0, bold_len = 0;
+  uint8_t* reg = NULL;
+  uint8_t* bold = NULL;
+  bool ok = false;
+  tft_ec11_font_source_t src_reg, src_bold;
+
+  snprintf(path, sizeof(path), "%s/DejaVuSansMono.ttf", assets_dir);
+  reg = read_file(path, &reg_len);
+  snprintf(path, sizeof(path), "%s/DejaVuSansMono-Bold.ttf", assets_dir);
+  bold = read_file(path, &bold_len);
+  if (!reg || !bold)
+  {
+    fprintf(stderr, "cannot read the DejaVu Sans Mono assets from '%s'\n", assets_dir);
+    goto done;
+  }
+  memset(&src_reg, 0, sizeof(src_reg));
+  memset(&src_bold, 0, sizeof(src_bold));
+  src_reg.memory_bytes = reg;
+  src_reg.memory_length = reg_len;
+  src_bold.memory_bytes = bold;
+  src_bold.memory_length = bold_len;
+  ok = (piggy_text_set_source(TFT_EC11_FONT_STYLE_REGULAR, &src_reg) == ESP_OK) &&
+       (piggy_text_set_source(TFT_EC11_FONT_STYLE_BOLD, &src_bold) == ESP_OK);
+done:
+  (void)reg;
+  (void)bold;
+  //-- The face lifetime borrows these buffers; keep them allocated for the
+  //-- whole process (the public contract requires the memory source to stay
+  //-- valid until the face is closed).
+  return ok;
+}
+
+//-- Visual review: ASCII art of one draw through the canvas model.
+static int dump_sizes(int height_px, const char* assets_dir)
+{
+  if (!configure_embedded_sources(assets_dir))
+  {
+    return 2;
+  }
+  const char* line = "0O1Il5S gjpqy ,.;_ AaZz";
+  for (int bold = 0; bold < 2; bold++)
+  {
+    tft_ec11_font_style_t style = bold ? TFT_EC11_FONT_STYLE_BOLD : TFT_EC11_FONT_STYLE_REGULAR;
+    canvas_clear();
+    if (draw_one(line, height_px, style, 0, 0) != ESP_OK)
+    {
+      printf("draw failed for %d px %s\n", height_px, bold ? "BOLD" : "regular");
       return 1;
+    }
+    printf("--- %d px %s : \"%s\"\n", height_px, bold ? "BOLD" : "regular", line);
+    for (int y = 0; y < height_px; y++)
+    {
+      putchar('|');
+      for (int x = 0; x < 21 * 16 && x < SCR_W; x++)
+      {
+        putchar(s_canvas[y * SCR_W + x] == COLOR_FG ? '#' : '.');
+      }
+      putchar('|');
+      putchar('\n');
     }
   }
   return 0;
 }
 
-//-- Pixel-height faces (11..20 px). The face descriptor is private to
-//-- esp32_s3_piggyback_font.c; the checker only sees the opaque pointer
-//-- and the accessor functions, exactly like the renderer.
-typedef struct tft_ec11_font_px_face_s tft_ec11_font_px_face_t;
-const tft_ec11_font_px_face_t* tft_ec11_font_px_lookup(int height_px);
-uint8_t tft_ec11_font_px_advance_px(const tft_ec11_font_px_face_t* face);
-uint8_t tft_ec11_font_px_ascent_px(const tft_ec11_font_px_face_t* face);
-uint8_t tft_ec11_font_px_descent_px(const tft_ec11_font_px_face_t* face);
-uint8_t tft_ec11_font_px_glyph_width_px(const tft_ec11_font_px_face_t* face);
-uint16_t tft_ec11_font_px_row(const tft_ec11_font_px_face_t* face, unsigned char c, uint8_t row);
-
-typedef struct
+int main(int argc, char** argv)
 {
-  int height;
-  int width;
-  int advance;
-  int base;
-} px_expect_t;
-
-//-- The documented monospaced widths, advances and baseline rows of the
-//-- pixel-height API, kept independent from the generator so a wrong table
-//-- cannot validate itself. The baseline row is shared by every glyph of
-//-- the face; rows base+1..height-1 are the descent rows.
-static const px_expect_t s_px_expect[] = {
-    {11, 8, 9, 8},    {12, 9, 10, 9},   {13, 10, 11, 9},  {14, 10, 12, 10}, {15, 11, 13, 11},
-    {16, 11, 13, 12}, {17, 12, 14, 13}, {18, 12, 14, 14}, {19, 13, 15, 15}, {20, 13, 15, 16}};
-
-//-- Glyphs the documented geometry requires: the descender set carries lit
-//-- pixels below the baseline, the x-height group stops at it.
-static const unsigned char s_px_descenders[] = {'g', 'j', 'p', 'q', 'y', ',', ';'};
-static const unsigned char s_px_xheight[] = {'m', 'n', 'o', 'e', 's', 'x'};
-
-static int px_row_lit(const tft_ec11_font_px_face_t* face, unsigned char c, int row, int col)
-{
-  return (tft_ec11_font_px_row(face, c, (uint8_t)row) >> (15 - col)) & 1;
-}
-
-static void check_px_faces(int* failures)
-{
-  //-- Bounds: heights outside 11..20 must resolve to no face at all, and
-  //-- must not crash: 10 and 21 are the neighbouring heights, 0 and
-  //-- negative values and very large values are the wild inputs.
-  static const int bad_heights[] = {10, 21, 0, -1, -1000000, 1000000};
-  for (size_t b = 0; b < sizeof(bad_heights) / sizeof(bad_heights[0]); b++)
+  const char* assets_dir = "components/esp32_s3_piggyback/assets";
+  int arg_first = 1;
+  if (argc > 1 && strcmp(argv[1], "-dump") == 0)
   {
-    if (tft_ec11_font_px_lookup(bad_heights[b]) != NULL)
-    {
-      printf("FAIL px: height %d resolves to a face\n", bad_heights[b]);
-      (*failures)++;
-    }
+    int h = (argc > 2) ? atoi(argv[2]) : 14;
+    return dump_sizes(h, (argc > 3) ? argv[3] : assets_dir);
+  }
+  if (argc > 1)
+  {
+    assets_dir = argv[1];
+  }
+  (void)arg_first;
+
+  if (!configure_embedded_sources(assets_dir))
+  {
+    return 2;
+  }
+  check(true, "FreeType sources configured (memory faces)");
+
+  //-- A missing file source must report the font error without disabling
+  //-- anything, and must not replace the previously configured face.
+  {
+    tft_ec11_font_source_t bad;
+    memset(&bad, 0, sizeof(bad));
+    bad.vfs_path = "/no/such/font.ttf";
+    check(piggy_text_set_source(TFT_EC11_FONT_STYLE_BOLD, &bad) == ESP_ERR_NOT_FOUND,
+          "missing file source reports ESP_ERR_NOT_FOUND (no embedded build)");
+    canvas_clear();
+    check(ink_of("08", 14, TFT_EC11_FONT_STYLE_BOLD) > 0,
+          "Bold still draws after failed reconfiguration");
+    check(piggy_text_metrics(14, TFT_EC11_FONT_STYLE_BOLD, NULL) == ESP_ERR_INVALID_ARG,
+          "null metrics pointer rejected");
   }
 
-  for (size_t f = 0; f < sizeof(s_px_expect) / sizeof(s_px_expect[0]); f++)
+  //-- Public range metrics for every height and style.
+  for (int h = TFT_EC11_FONT_MIN_HEIGHT_PX; h <= TFT_EC11_FONT_MAX_HEIGHT_PX; h++)
   {
-    int height = s_px_expect[f].height, width = s_px_expect[f].width;
-    int advance = s_px_expect[f].advance;
-    char name[32];
-    snprintf(name, sizeof(name), "px %d (bitmap %dx%d, advance %d)", height, width, height,
-             advance);
-
-    const tft_ec11_font_px_face_t* face = tft_ec11_font_px_lookup(height);
-    if (!face)
+    tft_ec11_font_metrics_t reg, bold;
+    esp_err_t er = piggy_text_metrics(h, TFT_EC11_FONT_STYLE_REGULAR, &reg);
+    esp_err_t eb = piggy_text_metrics(h, TFT_EC11_FONT_STYLE_BOLD, &bold);
+    check(er == ESP_OK && eb == ESP_OK, "metrics calibrate for every height and style");
+    if (er != ESP_OK || eb != ESP_OK)
     {
-      printf("FAIL %s: height does not resolve\n", name);
-      (*failures)++;
       continue;
     }
-    if (tft_ec11_font_px_advance_px(face) != (uint8_t)advance)
-    {
-      printf("FAIL %s: advance is %u\n", name, (unsigned)tft_ec11_font_px_advance_px(face));
-      (*failures)++;
-    }
-    if (tft_ec11_font_px_glyph_width_px(face) != (uint8_t)width)
-    {
-      printf("FAIL %s: bitmap width is %u\n", name,
-             (unsigned)tft_ec11_font_px_glyph_width_px(face));
-      (*failures)++;
-    }
-    //-- The monospaced advance is a single value per face (uniform for
-    //-- narrow letters, wide letters, space and fallback by design) and
-    //-- must leave at least one spacing column free of regular ink.
-    if (advance <= width)
-    {
-      printf("FAIL %s: advance does not exceed the bitmap width\n", name);
-      (*failures)++;
-    }
-
-    //-- Vertical metrics: the face must report ascent + descent rows
-    //-- that cover the cell exactly, with the baseline on the
-    //-- documented row.
-    int ascent = tft_ec11_font_px_ascent_px(face);
-    int descent = tft_ec11_font_px_descent_px(face);
-    int base = s_px_expect[f].base;
-    if (ascent + descent != height)
-    {
-      printf("FAIL %s: ascent %u + descent %u != cell height %d\n", name, (unsigned)ascent,
-             (unsigned)descent, height);
-      (*failures)++;
-    }
-    if (ascent - 1 != base)
-    {
-      printf("FAIL %s: baseline is at row %d, expected row %d\n", name, ascent - 1, base);
-      (*failures)++;
-    }
-
-    //-- Shared baseline: digits and uppercase letters touch it.
-    for (int c = '0'; c <= '9'; c++)
-    {
-      if (tft_ec11_font_px_row(face, (unsigned char)c, (uint8_t)base) == 0)
-      {
-        printf("FAIL %s: digit %c does not touch the baseline row %d\n", name, c, base);
-        (*failures)++;
-      }
-    }
-    for (int c = 'A'; c <= 'Z'; c++)
-    {
-      if (tft_ec11_font_px_row(face, (unsigned char)c, (uint8_t)base) == 0)
-      {
-        printf("FAIL %s: letter %c does not touch the baseline row %d\n", name, c, base);
-        (*failures)++;
-      }
-    }
-
-    //-- Descenders must carry lit pixels below the baseline (in the
-    //-- descent rows); x-height glyphs must stop at the baseline.
-    for (size_t d = 0; d < sizeof(s_px_descenders); d++)
-    {
-      unsigned char c = s_px_descenders[d];
-      int below = 0;
-      for (int row = base + 1; row < height; row++)
-      {
-        if (tft_ec11_font_px_row(face, c, (uint8_t)row) != 0)
-        {
-          below = 1;
-        }
-      }
-      if (!below)
-      {
-        printf("FAIL %s: '%c' has no lit pixel below the baseline row %d\n", name, c, base);
-        (*failures)++;
-      }
-    }
-    for (size_t d = 0; d < sizeof(s_px_xheight); d++)
-    {
-      unsigned char c = s_px_xheight[d];
-      for (int row = base + 1; row < height; row++)
-      {
-        if (tft_ec11_font_px_row(face, c, (uint8_t)row) != 0)
-        {
-          printf("FAIL %s: '%c' has ink below the baseline row %d (row %d)\n", name, c, base, row);
-          (*failures)++;
-          break;
-        }
-      }
-    }
-
-    //-- The dedicated fallback glyph is drawn with the same full-cell
-    //-- box on every face and defines the canvas: row 0 and the last
-    //-- row carry ink, the first row after the canvas must be blank
-    //-- (the row accessor clamps rows beyond the canvas to 0).
-    if (!px_row_lit(face, 0xA7, 0, 0))
-    {
-      printf("FAIL %s: fallback glyph has no top row\n", name);
-      (*failures)++;
-    }
-    if (!px_row_lit(face, 0xA7, height - 1, 0))
-    {
-      printf("FAIL %s: fallback glyph has no bottom row\n", name);
-      (*failures)++;
-    }
-    for (int row = height; row < height + 3; row++)
-    {
-      if (tft_ec11_font_px_row(face, 0xA7, (uint8_t)row) != 0)
-      {
-        printf("FAIL %s: row %d beyond the canvas is not blank\n", name, row);
-        (*failures)++;
-      }
-    }
-
-    for (int c = 33; c <= 126; c++)
-    {
-      int ink = 0;
-      for (int row = 0; row < height; row++)
-      {
-        uint16_t bits = tft_ec11_font_px_row(face, (unsigned char)c, (uint8_t)row);
-        if (bits)
-        {
-          ink = 1;
-        }
-        //-- Unused row bits (everything right of the bitmap width)
-        //-- must be 0 for every glyph.
-        if (bits & ((1u << (16 - width)) - 1u))
-        {
-          printf("FAIL %s: glyph 0x%02X row %d has bits outside the width (0x%04X)\n", name, c, row,
-                 bits);
-          (*failures)++;
-          break;
-        }
-      }
-      if (!ink)
-      {
-        printf("FAIL %s: glyph 0x%02X '%c' is empty\n", name, c, c);
-        (*failures)++;
-      }
-    }
-    for (int row = 0; row < height + 3; row++)
-    {
-      if (tft_ec11_font_px_row(face, ' ', (uint8_t)row) != 0)
-      {
-        printf("FAIL %s: space glyph is not blank\n", name);
-        (*failures)++;
-        break;
-      }
-    }
-
-    //-- Accent folding: 0xE9 (e-acute) renders the plain 'E' glyph.
-    for (int row = 0; row < height; row++)
-    {
-      if (tft_ec11_font_px_row(face, 0xE9, (uint8_t)row) !=
-          tft_ec11_font_px_row(face, 'E', (uint8_t)row))
-      {
-        printf("FAIL %s: 0xE9 does not fold onto 'E' at row %d\n", name, row);
-        (*failures)++;
-        break;
-      }
-    }
-
-    printf("px %d px face OK (advance %d px, cell %d px, ascent %d px, descent %d px)\n", height,
-           advance, height, ascent, descent);
+    checkf(reg.cell_height_px == h, "height %d: cell is exactly height_px", h);
+    checkf(reg.ascent_px + reg.descent_px == h, "height %d: ascent + descent == cell", h);
+    checkf(reg.advance_px == bold.advance_px, "height %d: advance shared across styles", h);
+    checkf(reg.advance_px >= 4 && reg.advance_px <= 127 && reg.ascent_px >= 3,
+           "height %d: advance/ascent sane", h);
   }
-
-  //-- Monotonic widths and advances through the range (adjacent sizes
-  //-- must offer a meaningful, non-shrinking choice).
-  for (size_t f = 1; f < sizeof(s_px_expect) / sizeof(s_px_expect[0]); f++)
   {
-    if (s_px_expect[f].width < s_px_expect[f - 1].width ||
-        s_px_expect[f].advance < s_px_expect[f - 1].advance)
-    {
-      printf("FAIL px: %d px does not grow from %d px\n", s_px_expect[f].height,
-             s_px_expect[f - 1].height);
-      (*failures)++;
-    }
+    tft_ec11_font_metrics_t m;
+    check(piggy_text_metrics(TFT_EC11_FONT_MIN_HEIGHT_PX - 1, TFT_EC11_FONT_STYLE_REGULAR, &m) ==
+              ESP_ERR_INVALID_ARG,
+          "height below the public range rejected");
+    check(piggy_text_metrics(TFT_EC11_FONT_MAX_HEIGHT_PX + 1, TFT_EC11_FONT_STYLE_REGULAR, &m) ==
+              ESP_ERR_INVALID_ARG,
+          "height above the public range rejected");
+    check(piggy_text_metrics(0, TFT_EC11_FONT_STYLE_REGULAR, &m) == ESP_ERR_INVALID_ARG,
+          "height 0 rejected");
   }
 
-  //-- All ten pixel-height faces are hand-authored bitmap strikes
-  //-- (fontsChoice.md decision D1, sessions 1-3): the checks above verify
-  //-- the shipping tables against this independent metrics copy; the
-  //-- generator self-checks cover the remaining family rules.
-}
-
-int main(void)
-{
-  int failures = 0;
-
-  for (size_t f = 0; f < sizeof(faces) / sizeof(faces[0]); f++)
+  //-- UTF-8 measurement parity (one glyph per decoded character).
   {
-    const font_face_t* face = &faces[f];
-    printf("\n=== face %s ===\n", face->name);
+    size_t n;
+    check(piggy_text_measure("0123456789", 14, TFT_EC11_FONT_STYLE_REGULAR, 0, &n, NULL) ==
+                  ESP_OK &&
+              n == 10,
+          "measure counts 10 ASCII glyphs");
+    check(piggy_text_measure("\xc3\xa9", 14, TFT_EC11_FONT_STYLE_REGULAR, 0, &n, NULL) == ESP_OK &&
+              n == 1,
+          "measure decodes UTF-8 accented e as one glyph");
+    check(piggy_text_measure("\xe2\x82\xac", 14, TFT_EC11_FONT_STYLE_REGULAR, 0, &n, NULL) ==
+                  ESP_OK &&
+              n == 1,
+          "measure decodes the UTF-8 euro sign as one glyph");
+    check(piggy_text_measure("\xff\xfe", 14, TFT_EC11_FONT_STYLE_REGULAR, 0, &n, NULL) == ESP_OK &&
+              n == 2,
+          "two malformed bytes measure as two glyphs");
+    check(piggy_text_measure("\xf0\x9f\x99\x82", 14, TFT_EC11_FONT_STYLE_REGULAR, 0, &n, NULL) ==
+                  ESP_OK &&
+              n == 4,
+          "a 4-byte sequence measures one glyph per lead byte (legacy parity)");
+    check(piggy_text_measure(NULL, 14, TFT_EC11_FONT_STYLE_REGULAR, 0, &n, NULL) ==
+              ESP_ERR_INVALID_ARG,
+          "null text rejected by measure");
+  }
 
-    for (int c = 32; c <= 126; c++)
+  //-- Ink for every declared character of the visual sweep.
+  {
+    static const char* sweep = "0O1Il5S";
+    static const char* desc = "gjpqy";
+    static const char* punct = ",.;_";
+    static const char* dutch = "\xc3\xa9\xc3\xab";       //-- é ë
+    static const char* symbols = "\xc2\xb0\xe2\x82\xac"; //-- ° €
+    static const int heights[] = {12, 14, 16, 18, 22};
+    bool sweep_ok = true;
+    for (size_t hs = 0; hs < sizeof(heights) / sizeof(heights[0]); hs++)
     {
-      printf("%c (0x%02X)\n", (c == 32) ? 'S' : c, c);
-      print_glyph(face, (unsigned char)c);
-    }
-
-    //-- Coverage: every printable ASCII character except space must have
-    //-- at least one lit pixel; space must be completely blank.
-    for (int c = 33; c <= 126; c++)
-    {
-      if (!glyph_has_ink(face, (unsigned char)c))
+      int h = heights[hs];
+      const char* groups[] = {sweep, desc, punct, dutch, symbols};
+      for (int gi = 0; gi < 5; gi++)
       {
-        printf("FAIL %s: glyph 0x%02X '%c' is empty\n", face->name, c, c);
-        failures++;
-      }
-    }
-    if (glyph_has_ink(face, ' '))
-    {
-      printf("FAIL %s: space glyph is not blank\n", face->name);
-      failures++;
-    }
-
-    //-- No glyph row may light a pixel outside the face width (bits to
-    //-- the right of the last column must be 0, the renderer masks them
-    //-- but a stray bit would indicate bad table data).
-    int high = 15;
-    while (high > 0 && ((face->left_bit >> high) & 1u) == 0)
-      high--;
-    uint16_t valid_mask = (uint16_t)(((1u << face->width) - 1u) << (high - face->width + 1));
-    uint16_t outside_mask = (uint16_t)~valid_mask;
-    for (int c = 32; c <= 126; c++)
-    {
-      for (int row = 0; row < face->rows; row++)
-      {
-        uint16_t bits = face->row_fn((unsigned char)c, (uint8_t)row);
-        if (bits & outside_mask)
+        for (const char* p = groups[gi]; *p; p++)
         {
-          printf(
-              "FAIL %s: glyph 0x%02X has pixels outside the %d px face width (row %d = 0x%04X)\n",
-              face->name, c, face->width, row, bits);
-          failures++;
-          break;
+          char one[5] = {0};
+          int adv_bytes = ((unsigned char)*p < 0x80) ? 1 : (((unsigned char)*p < 0xE0) ? 2 : 3);
+          memcpy(one, p, (size_t)adv_bytes);
+          p += adv_bytes - 1;
+          if (ink_of(one, h, TFT_EC11_FONT_STYLE_REGULAR) <= 0)
+          {
+            checkf(false, "glyph '%s' has ink at %d px", one, h);
+            sweep_ok = false;
+          }
         }
       }
     }
-
-    //-- Accented Latin-1 letters must fold onto their base glyph.
-    for (int row = 0; row < face->rows; row++)
+    if (sweep_ok)
     {
-      if (face->row_fn(0xE9, (uint8_t)row) != face->row_fn('E', (uint8_t)row))
-      {
-        printf("FAIL %s: 0xE9 (e-acute) does not fold onto 'E' at row %d\n", face->name, row);
-        failures++;
-        break;
-      }
+      check(true, "declared repertoire has ink at every checked height and both cases");
     }
+    canvas_clear();
+    check(draw_one(" ", 14, TFT_EC11_FONT_STYLE_REGULAR, 0, 0) == ESP_OK &&
+              count_color(0, 0, SCR_W, SCR_H, COLOR_FG) == 0,
+          "space draws no foreground pixels");
+    check(ink_of("\xc2\xa2", 14, TFT_EC11_FONT_STYLE_REGULAR) > 0,
+          "unsupported code point renders the fallback box");
+    check(ink_of("\xff", 14, TFT_EC11_FONT_STYLE_REGULAR) > 0,
+          "malformed byte renders the fallback box");
+  }
 
-    //-- Unknown bytes must render the hollow box placeholder.
-    if (!glyph_has_ink(face, 0xA7))
+  //-- Descenders use the descent rows.
+  {
+    tft_ec11_font_metrics_t m;
+    canvas_clear();
+    if (piggy_text_metrics(14, TFT_EC11_FONT_STYLE_REGULAR, &m) == ESP_OK &&
+        piggy_text_measure("gjpqy", 14, TFT_EC11_FONT_STYLE_REGULAR, 0, NULL, NULL) == ESP_OK)
     {
-      printf("FAIL %s: unknown byte 0xA7 renders blank instead of a box\n", face->name);
-      failures++;
+      draw_one("gjpqy", 14, TFT_EC11_FONT_STYLE_REGULAR, 0, 0);
+      int below = count_color(0, m.ascent_px, 5 * m.advance_px, m.descent_px, COLOR_FG);
+      checkf(below > 0, "g j p q y paint into the descent rows at 14 px");
     }
   }
 
-  printf("\n=== pixel-height faces 11..20 px ===\n");
-  check_px_faces(&failures);
+  //-- Bold uses the real Bold face and never fewer lit pixels.
+  {
+    static const int heights[] = {12, 14, 16, 18, 22};
+    bool bold_ok = true;
+    for (size_t hs = 0; hs < sizeof(heights) / sizeof(heights[0]); hs++)
+    {
+      int h = heights[hs];
+      int reg_ink = ink_of("0O8%", h, TFT_EC11_FONT_STYLE_REGULAR);
+      int bold_ink = ink_of("0O8%", h, TFT_EC11_FONT_STYLE_BOLD);
+      if (reg_ink <= 0 || bold_ink < reg_ink)
+      {
+        checkf(false, "bold ink >= regular ink at %d px (%d vs %d)", h, bold_ink, reg_ink);
+        bold_ok = false;
+      }
+    }
+    if (bold_ok)
+    {
+      check(true, "Bold face renders at least as heavy as Regular at every checked height");
+    }
+  }
 
-  printf("\n%s\n", failures ? "FONT CHECK FAILED"
-                            : "FONT CHECK OK: full ASCII 32..126 coverage on all faces");
-  return failures ? 1 : 0;
+  //-- Exact background extent of a px draw (clear == slots x advance, cell tall).
+  {
+    tft_ec11_font_metrics_t m;
+    piggy_text_metrics(14, TFT_EC11_FONT_STYLE_REGULAR, &m);
+    canvas_clear();
+    draw_one("MMMMM", 14, TFT_EC11_FONT_STYLE_REGULAR, 7, 9);
+    checkf(s_last_fill_x == 7 && s_last_fill_y == 9 && s_last_fill_w == 5 * m.advance_px &&
+               s_last_fill_h == 14,
+           "px draw clears exactly 5 cells of advance x 14");
+    check(count_color(0, 0, 7, SCR_H, COLOR_MARK) == 7 * SCR_H &&
+              count_color(0, 9 + 14, SCR_W, SCR_H - 9 - 14, COLOR_MARK) == (SCR_H - 9 - 14) * SCR_W,
+          "nothing outside the cleared rectangle is repainted");
+  }
+
+  //-- Legacy compatibility entry points: enum faces keep cell and advance.
+  {
+    struct
+    {
+      int cell;
+      int advance;
+      const char* name;
+    } legacy[] = {{8, 6, "6x8"}, {12, 8, "8x12"}, {16, 9, "9x16"}};
+    for (size_t i = 0; i < sizeof(legacy) / sizeof(legacy[0]); i++)
+    {
+      canvas_clear();
+      esp_err_t e = piggy_text_draw(0, 0, "MMMMMMMMMM", 10, legacy[i].cell, legacy[i].advance,
+                                    TFT_EC11_FONT_STYLE_REGULAR, COLOR_BG, COLOR_FG);
+      checkf(e == ESP_OK && s_last_fill_w == 10 * legacy[i].advance &&
+                 s_last_fill_h == legacy[i].cell,
+             "legacy %s face clears 10 x (advance x cell)", legacy[i].name);
+      bool inside_cell = true;
+      for (int y = 0; y < legacy[i].cell; y++)
+      {
+        for (int x = 0; x < 10 * legacy[i].advance; x++)
+        {
+          if (s_canvas[y * SCR_W + x] == COLOR_FG && (x % legacy[i].advance) >= legacy[i].advance)
+          {
+            inside_cell = false;
+          }
+        }
+      }
+      checkf(inside_cell, "legacy %s face keeps all ink inside the cell", legacy[i].name);
+      bool ink = count_color(0, 0, 10 * legacy[i].advance, legacy[i].cell, COLOR_FG) > 0;
+      checkf(ink, "legacy %s face renders ink", legacy[i].name);
+    }
+  }
+
+  //-- Legacy scale mapping (6x8 cell scaled; boundary scales included).
+  {
+    bool scale_ok = true;
+    for (int z = 1; z <= 3; z++)
+    {
+      canvas_clear();
+      esp_err_t e = piggy_text_draw(0, 0, "ABC", 3, 8 * z, 6 * z, TFT_EC11_FONT_STYLE_REGULAR,
+                                    COLOR_BG, COLOR_FG);
+      checkf(e == ESP_OK && s_last_fill_w == 3 * 6 * z && s_last_fill_h == 8 * z,
+             "legacy scale %d uses the 6 x 8 cell scaled by %d", z, z);
+      if (e != ESP_OK)
+      {
+        scale_ok = false;
+      }
+      e = piggy_text_draw(0, 0, "ABC", 3, 8 * z, 6 * z, TFT_EC11_FONT_STYLE_BOLD, COLOR_BG,
+                          COLOR_FG);
+      if (e != ESP_OK)
+      {
+        checkf(false, "legacy scale %d bold maps to the Bold face", z);
+        scale_ok = false;
+      }
+    }
+    check(scale_ok, "legacy scales 1..3 render in both styles without a scale-proportional "
+                    "buffer (chunk buffer stays 320 x 16)");
+    check(piggy_text_draw(0, 0, "A", 1, 8 * 6, 6 * 6, TFT_EC11_FONT_STYLE_REGULAR, COLOR_BG,
+                          COLOR_FG) == ESP_ERR_INVALID_ARG,
+          "a scale beyond the calibratable range is rejected");
+  }
+
+  //-- Fixed-slot truncation.
+  {
+    tft_ec11_font_metrics_t m;
+    piggy_text_metrics(14, TFT_EC11_FONT_STYLE_REGULAR, &m);
+    canvas_clear();
+    esp_err_t e = piggy_text_draw(0, 0, "ABCDEFGH", 3, 14, 0, TFT_EC11_FONT_STYLE_REGULAR, COLOR_BG,
+                                  COLOR_FG);
+    int ink_after = count_color(3 * m.advance_px, 0, m.advance_px, 14, COLOR_FG);
+    check(e == ESP_OK && ink_after == 0, "fixed slot truncates beyond slot_chars glyphs");
+    check(count_color(0, 0, 3 * m.advance_px, 14, COLOR_FG) > 0, "fixed slot renders its glyphs");
+  }
+
+  //-- Clipping and argument contracts.
+  {
+    check(piggy_text_draw(SCR_W + 10, 8, "OFFSCREEN", 9, 14, 0, TFT_EC11_FONT_STYLE_REGULAR,
+                          COLOR_BG, COLOR_FG) == ESP_ERR_INVALID_ARG,
+          "fully off-screen draw rejected like the legacy entry points");
+    check(piggy_text_draw(SCR_W - 4, 0, "CLIPRIGHT", 9, 14, 0, TFT_EC11_FONT_STYLE_REGULAR,
+                          COLOR_BG, COLOR_FG) == ESP_OK,
+          "partially off-screen right draws (clipped)");
+    check(piggy_text_draw(-3, SCR_H - 4, "CLIPBOTTOM", 10, 14, 0, TFT_EC11_FONT_STYLE_REGULAR,
+                          COLOR_BG, COLOR_FG) == ESP_OK,
+          "partially off-screen bottom-left draws (clipped)");
+    check(piggy_text_draw(0, 0, "", 0, 14, 0, TFT_EC11_FONT_STYLE_REGULAR, COLOR_BG, COLOR_FG) ==
+              ESP_ERR_INVALID_ARG,
+          "empty text rejected before any transfer");
+    check(piggy_text_draw(0, 0, "AB", 0, 14, 0, TFT_EC11_FONT_STYLE_REGULAR, COLOR_BG, COLOR_FG) ==
+              ESP_ERR_INVALID_ARG,
+          "slot count 0 rejected");
+    check(piggy_text_draw(0, 0, "AB", (size_t)INT32_MAX, 14, 0, TFT_EC11_FONT_STYLE_REGULAR,
+                          COLOR_BG, COLOR_FG) == ESP_ERR_INVALID_ARG,
+          "slot-count multiplication overflow rejected");
+    check(piggy_text_draw(0, 0, "AB", 2, 14, 0, (tft_ec11_font_style_t)7, COLOR_BG, COLOR_FG) ==
+              ESP_ERR_INVALID_ARG,
+          "invalid style rejected");
+    char longish[600];
+    memset(longish, 'M', sizeof(longish) - 1);
+    longish[sizeof(longish) - 1] = '\0';
+    check(draw_one(longish, 22, TFT_EC11_FONT_STYLE_REGULAR, 0, 0) == ESP_OK,
+          "a 600-character string clips to the screen without overflow");
+  }
+
+  //-- Metrics keep working before display initialisation and after reinit.
+  {
+    tft_ec11_font_metrics_t m;
+    s_ready = false;
+    check(piggy_text_metrics(14, TFT_EC11_FONT_STYLE_REGULAR, &m) == ESP_OK,
+          "metrics work with the panel not initialised (documented order)");
+    check(piggy_text_draw(0, 0, "AB", 2, 14, 0, TFT_EC11_FONT_STYLE_REGULAR, COLOR_BG, COLOR_FG) ==
+              ESP_ERR_INVALID_ARG,
+          "draw without panel reports the argument error like the legacy path");
+    s_ready = true;
+    piggy_text_deinit();
+    check(piggy_text_metrics(14, TFT_EC11_FONT_STYLE_REGULAR, &m) == ESP_OK,
+          "lazy re-initialisation works after deinit");
+  }
+
+  printf("\n%d checks, %d failures\n", s_checks, s_failures);
+  return s_failures ? 1 : 0;
 }

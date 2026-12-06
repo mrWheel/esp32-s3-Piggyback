@@ -1,5 +1,4 @@
 #include <ctype.h>
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,6 +6,7 @@
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
 #include "esp32_s3_piggyback.h"
@@ -19,36 +19,58 @@ static const uint16_t colors[] = {TFT_EC11_RED,   TFT_EC11_GREEN,   TFT_EC11_BLU
 static const char* names[] = {"RED",     "GREEN",  "BLUE",  "CYAN",
                               "MAGENTA", "YELLOW", "WHITE", "BLACK"};
 
-static void menu(uint8_t rotation)
+//-- Current display rotation, shared by the main menu and the position
+//-- submenu that steps through it.
+static uint8_t s_rotation = CONFIG_TFT_EC11_DEFAULT_ROTATION;
+
+static void menu(void)
 {
-  tft_ec11_text_style_t style = tft_ec11_get_text_style();
-  printf("\n=== TFT LCD DISPLAY EC11 TESTPROGRAM ===\n"
-         "Letters A t/m Z of keuze 10, case insensitive, altijd afsluiten met [Enter]\n"
-         "A-D  hoekblok linksboven/rechtsboven/linksonder/rechtsonder\n"
-         "E    verticale kleurstroken V1-V8 (links naar rechts)\n"
-         "F    horizontale kleurstroken H1-H8 (boven naar onder)\n"
-         "G    kleur/inversie-referentie\n"
-         "H    rotatie volgende stand (actueel %u)\n"
-         "I    achtergrondkleur instellen + clear (actueel %04X)\n"
-         "J    tekstinstellingen en tekst schrijven\n"
-         "K    fontgrootte 2 en tekst\n"
-         "L    tekstslot overwrite/no-wrap test\n"
-         "M    SDcard submenu (init/format/write/append/read)\n"
-         "N    expliciete volledige refresh (framebuffer)\n"
-         "O    partial-update test (omgeving moet gelijk blijven)\n"
-         "P    inversion UIT\n"
-         "Q    inversion AAN\n"
-         "R    backlight UIT (5 seconden) en AAN\n"
-         "S    scherm expliciet leegmaken\n"
-         "T    afmetingen en huidige tekststijl tonen\n"
-         "U    encoder-events volgen (10 seconden)\n"
-         "V    encoderknop-events volgen (10 seconden)\n"
-         "W    extra-knop-events volgen (10 seconden)\n"
-         "X    alle input-events volgen (30 seconden)\n"
-         "Y    clipping/no-wrap rechterrand\n"
-         "Z    gecombineerde self-test\n"
-         "10   pixelhoogte-tekstapij 11..20 px (standaard 11)\n",
-         rotation, style.background);
+  printf("\n=== TFT LCD DISPLAY EC11 TEST PROGRAM ===\n"
+         "Enter a number and finish with [Enter]; 9 always returns to this main menu\n"
+         "1  position tests (corner blocks and rotation)\n"
+         "2  colour tests (stripes, reference, background, inversion, refresh)\n"
+         "3  text tests (startup default: all characters at every pixel size,\n"
+         "   the rotary encoder steps the sizes while the menu stays active)\n"
+         "4  SD card tests\n"
+         "5  other tests (events check, backlight, clear, dimensions, self-test)\n"
+         "Current rotation %u, display %ux%u\n",
+         s_rotation, tft_ec11_width(), tft_ec11_height());
+}
+
+//-- Console characters are collected by a dedicated reader task into this
+//-- queue. Polling stdin with O_NONBLOCK is not an option: the USB-Serial-
+//-- JTAG console (and the plain uart vfs) in their default no-driver mode
+//-- only hand out characters from the ROM receive buffer on a plain read()
+//-- call, so an O_NONBLOCK read always reports "no data". The reader task
+//-- does the plain read() instead, and the menu loops consume from the
+//-- queue: read_line() waits on it, poll_menu_line() checks it without
+//-- waiting so the encoder keeps working while the menu stays active.
+#define CONSOLE_QUEUE_LENGTH 64
+
+static QueueHandle_t s_console_queue = NULL;
+
+//-- Shared line state for the non-blocking reader (file scope so
+//-- drain_events() can reset it together with the pending characters).
+static char s_line_buffer[64];
+static size_t s_line_length = 0;
+static bool s_skip_lf = false;
+
+static void console_rx_task(void* arg)
+{
+  (void)arg;
+
+  while (true)
+  {
+    char character;
+
+    if (read(STDIN_FILENO, &character, 1) == 1)
+    {
+      xQueueSend(s_console_queue, &character, 0);
+      continue;
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
 }
 
 static bool read_line(char* line, size_t line_size)
@@ -59,46 +81,124 @@ static bool read_line(char* line, size_t line_size)
   while (true)
   {
     char character;
-    ssize_t result = read(STDIN_FILENO, &character, 1);
 
-    if (result == 1)
+    if (xQueueReceive(s_console_queue, &character, portMAX_DELAY) != pdTRUE)
     {
-      if (skip_lf)
-      {
-        skip_lf = false;
-        if (character == '\n')
-        {
-          continue;
-        }
-      }
+      continue;
+    }
 
-      if (character == '\r' || character == '\n')
+    if (skip_lf)
+    {
+      skip_lf = false;
+      if (character == '\n')
       {
-        skip_lf = character == '\r';
-        write(STDOUT_FILENO, "\n", 1);
-        fsync(STDOUT_FILENO);
-        line[length] = '\0';
-        return true;
+        continue;
       }
+    }
 
-      write(STDOUT_FILENO, &character, 1);
+    if (character == '\r' || character == '\n')
+    {
+      skip_lf = character == '\r';
+      write(STDOUT_FILENO, "\n", 1);
       fsync(STDOUT_FILENO);
-
-      if (length + 1 < line_size)
-      {
-        line[length++] = character;
-      }
-      continue;
+      line[length] = '\0';
+      return true;
     }
 
-    if (result == 0 || (result < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)))
+    write(STDOUT_FILENO, &character, 1);
+    fsync(STDOUT_FILENO);
+
+    if (length + 1 < line_size)
     {
-      vTaskDelay(pdMS_TO_TICKS(10));
-      continue;
+      line[length++] = character;
+    }
+  }
+}
+
+//-- Read one console line and return its first digit (the menu choice).
+//-- Returns 0 when the line had no digit.
+static int read_menu_choice(const char* prompt)
+{
+  char line[64];
+
+  write(STDOUT_FILENO, prompt, strlen(prompt));
+  fsync(STDOUT_FILENO);
+
+  if (!read_line(line, sizeof(line)))
+  {
+    return EOF;
+  }
+
+  for (char* p = line; *p; p++)
+  {
+    if (isdigit((unsigned char)*p))
+    {
+      return *p;
+    }
+  }
+  return 0;
+}
+
+//-- Drop every event and console character queued while a serial menu owned
+//-- the console, so the next encoder-driven interaction only reacts to
+//-- fresh input.
+static void drain_events(void)
+{
+  tft_ec11_event_t stale_event;
+  char stale_character;
+
+  while (tft_ec11_get_event(&stale_event, 0))
+  {
+  }
+
+  if (s_console_queue != NULL)
+  {
+    while (xQueueReceive(s_console_queue, &stale_character, 0) == pdTRUE)
+    {
+    }
+  }
+  s_line_length = 0;
+  s_skip_lf = false;
+}
+
+//-- Non-blocking console line reader for the menus that must watch the
+//-- event queue at the same time (the text tests menu and the events
+//-- check). Returns true only when a complete line is available; typed
+//-- characters are echoed and kept in s_line_buffer between calls.
+static bool poll_menu_line(char* line, size_t line_size)
+{
+  char character;
+
+  while (xQueueReceive(s_console_queue, &character, 0) == pdTRUE)
+  {
+    if (s_skip_lf)
+    {
+      s_skip_lf = false;
+      if (character == '\n')
+      {
+        continue;
+      }
     }
 
-    return false;
+    if (character == '\r' || character == '\n')
+    {
+      s_skip_lf = character == '\r';
+      write(STDOUT_FILENO, "\n", 1);
+      fsync(STDOUT_FILENO);
+      s_line_buffer[s_line_length] = '\0';
+      snprintf(line, line_size, "%s", s_line_buffer);
+      s_line_length = 0;
+      return true;
+    }
+
+    write(STDOUT_FILENO, &character, 1);
+    fsync(STDOUT_FILENO);
+    if (s_line_length + 1 < sizeof(s_line_buffer))
+    {
+      s_line_buffer[s_line_length++] = character;
+    }
   }
+  return false;
 }
 
 static void corner(int n)
@@ -110,7 +210,59 @@ static void corner(int n)
   int y = positions[n][1] ? tft_ec11_height() - z : 0;
 
   tft_ec11_fill_rect(x, y, z, z, colors[color_indices[n]]);
-  printf("Hoek %c getekend op x=%d y=%d, verwacht %s\n", 'A' + n, x, y, names[color_indices[n]]);
+  printf("Corner %c drawn at x=%d y=%d, expect %s\n", 'A' + n, x, y, names[color_indices[n]]);
+}
+
+//-- Position submenu: the corner blocks (report which block is visible,
+//-- clipped, displaced or missing) and the rotation step that moves them
+//-- with the display orientation.
+static void position_menu(void)
+{
+  while (true)
+  {
+    printf("\n=== POSITION TESTS === (rotation %u, display %ux%u)\n"
+           "1  corner A top-left\n"
+           "2  corner B top-right\n"
+           "3  corner C bottom-left\n"
+           "4  corner D bottom-right\n"
+           "5  all four corners\n"
+           "6  rotation: next (report the wrong edge/corner)\n"
+           "9  return to main menu\n",
+           s_rotation, tft_ec11_width(), tft_ec11_height());
+
+    int choice = read_menu_choice("Position choice => ");
+    if (choice == EOF)
+    {
+      return;
+    }
+
+    switch (choice)
+    {
+    case '1':
+    case '2':
+    case '3':
+    case '4':
+      corner(choice - '1');
+      break;
+    case '5':
+      for (int i = 0; i < 4; i++)
+      {
+        corner(i);
+      }
+      break;
+    case '6':
+      s_rotation = (s_rotation + 1) & 3;
+      tft_ec11_set_rotation(s_rotation);
+      tft_ec11_clear();
+      printf("Rotation %u, size %ux%u\n", s_rotation, tft_ec11_width(), tft_ec11_height());
+      break;
+    case '9':
+      return;
+    default:
+      puts("Use 1, 2, 3, 4, 5, 6 or 9");
+      break;
+    }
+  }
 }
 
 static void stripes(bool vertical)
@@ -135,42 +287,7 @@ static void color_reference(void)
   stripes(true);
   tft_ec11_set_text_style(TFT_EC11_WHITE, 1);
   tft_ec11_set_background(TFT_EC11_BLACK);
-  puts("Verwacht links->rechts: RED GREEN BLUE CYAN MAGENTA YELLOW WHITE BLACK");
-}
-
-static void events(int seconds, int filter)
-{
-  printf("Luistert %d seconden; draai/druk nu...\n", seconds);
-
-  TickType_t until = xTaskGetTickCount() + pdMS_TO_TICKS(seconds * 1000);
-  tft_ec11_event_t e;
-
-  while ((int32_t)(until - xTaskGetTickCount()) > 0)
-  {
-    if (tft_ec11_get_event(&e, pdMS_TO_TICKS(100)) && (filter < 0 || e.type == filter))
-    {
-      until = xTaskGetTickCount() + pdMS_TO_TICKS(seconds * 1000);
-
-      if (e.type == TFT_EC11_EVENT_ROTATE)
-      {
-        printf("ROTATE signed steps=%ld\n", (long)e.steps);
-      }
-      else if (e.press == TFT_EC11_PRESS_DOWN)
-      {
-        printf("%s pressed\n",
-               e.type == TFT_EC11_EVENT_ENCODER_BUTTON ? "ENCODER_BUTTON" : "AUX_BUTTON");
-      }
-      else
-      {
-        printf("%s press=%s duration=%lums\n",
-               e.type == TFT_EC11_EVENT_ENCODER_BUTTON ? "ENCODER_BUTTON" : "AUX_BUTTON",
-               e.press == TFT_EC11_PRESS_SHORT    ? "SHORT"
-               : e.press == TFT_EC11_PRESS_MEDIUM ? "MEDIUM"
-                                                  : "LONG",
-               (unsigned long)e.duration_ms);
-      }
-    }
-  }
+  puts("Expect left->right: RED GREEN BLUE CYAN MAGENTA YELLOW WHITE BLACK");
 }
 
 static void full_refresh(void)
@@ -180,7 +297,7 @@ static void full_refresh(void)
 
   if (!fb)
   {
-    puts("Geen geheugen");
+    puts("No memory");
     return;
   }
 
@@ -195,7 +312,7 @@ static void full_refresh(void)
   ESP_ERROR_CHECK(tft_ec11_refresh(fb));
   vTaskDelay(pdMS_TO_TICKS(50));
   free(fb);
-  puts("Expliciete full-screen framebuffer refresh gereed");
+  puts("Explicit full-screen framebuffer refresh done");
 }
 
 static void partial(void)
@@ -214,7 +331,133 @@ static void partial(void)
     vTaskDelay(pdMS_TO_TICKS(300));
   }
 
-  puts("Alleen rechthoek x100 y90 80x40 mocht veranderen");
+  puts("Only the rectangle x100 y90 80x40 may have changed");
+}
+
+//-- Colour submenu: the vertical and horizontal stripe tests, the colour
+//-- reference with its expected order, the background colour step plus
+//-- clear, the inversion settings, the full-framebuffer refresh and the
+//-- partial-update test.
+static void color_menu(void)
+{
+  static const uint16_t background_colors[] = {TFT_EC11_BLACK, TFT_EC11_BLUE, TFT_EC11_WHITE,
+                                               TFT_EC11_YELLOW};
+
+  while (true)
+  {
+    printf("\n=== COLOUR TESTS ===\n"
+           "1  vertical colour stripes V1-V8 (left to right)\n"
+           "2  horizontal colour stripes H1-H8 (top to bottom)\n"
+           "3  colour reference (stripes + expected order)\n"
+           "4  background colour next + clear (current %04X)\n"
+           "5  inversion off\n"
+           "6  inversion on\n"
+           "7  full-screen framebuffer refresh (colour checkerboard)\n"
+           "8  partial update (surroundings must stay unchanged)\n"
+           "9  return to main menu\n",
+           tft_ec11_get_text_style().background);
+
+    int choice = read_menu_choice("Colour choice => ");
+    if (choice == EOF)
+    {
+      return;
+    }
+
+    switch (choice)
+    {
+    case '1':
+      stripes(true);
+      break;
+    case '2':
+      stripes(false);
+      break;
+    case '3':
+      color_reference();
+      break;
+    case '4':
+    {
+      size_t current = 0;
+      tft_ec11_text_style_t style = tft_ec11_get_text_style();
+      for (size_t i = 0; i < sizeof(background_colors) / sizeof(background_colors[0]); i++)
+      {
+        if (background_colors[i] == style.background)
+        {
+          current = i;
+          break;
+        }
+      }
+      tft_ec11_set_background(background_colors[(current + 1) % (sizeof(background_colors) /
+                                                                 sizeof(background_colors[0]))]);
+      tft_ec11_clear();
+      printf("Background %04X\n", tft_ec11_get_text_style().background);
+      break;
+    }
+    case '5':
+      tft_ec11_set_inversion(false);
+      puts("INVERSION OFF");
+      break;
+    case '6':
+      tft_ec11_set_inversion(true);
+      puts("INVERSION ON");
+      break;
+    case '7':
+      full_refresh();
+      break;
+    case '8':
+      partial();
+      break;
+    case '9':
+      return;
+    default:
+      puts("Use 1, 2, 3, 4, 5, 6, 7, 8 or 9");
+      break;
+    }
+  }
+}
+
+//-- Events check (other tests option 1): live monitor for the encoder
+//-- (turns and button) and the auxiliary button. Prints "Pressed" on the
+//-- press edge, "Released" with the Short/Medium/Long classification and
+//-- the measured duration on the release edge, and "Turn left/right n
+//-- steps" for the encoder. Press [Enter] on the console to stop.
+static void events_check(void)
+{
+  tft_ec11_event_t event;
+  char line[8];
+
+  drain_events();
+  puts("Listening; turn the encoder and press both buttons; press [Enter] to stop.");
+
+  while (!poll_menu_line(line, sizeof(line)))
+  {
+    while (tft_ec11_get_event(&event, 0))
+    {
+      if (event.type == TFT_EC11_EVENT_ROTATE)
+      {
+        if (event.steps != 0)
+        {
+          printf("Encoder turn %s %ld steps\n", event.steps > 0 ? "right" : "left",
+                 (long)abs(event.steps));
+        }
+      }
+      else if (event.press == TFT_EC11_PRESS_DOWN)
+      {
+        printf("%s Pressed\n", event.type == TFT_EC11_EVENT_ENCODER_BUTTON ? "ENCODER" : "AUX");
+      }
+      else
+      {
+        printf("%s Released %s (%lu ms)\n",
+               event.type == TFT_EC11_EVENT_ENCODER_BUTTON ? "ENCODER" : "AUX",
+               event.press == TFT_EC11_PRESS_SHORT    ? "Short"
+               : event.press == TFT_EC11_PRESS_MEDIUM ? "Medium"
+                                                      : "Long",
+               (unsigned long)event.duration_ms);
+      }
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+
+  puts("Events check stopped");
 }
 
 static void text_overwrite(void)
@@ -224,7 +467,7 @@ static void text_overwrite(void)
   tft_ec11_draw_text(10, 80, 12, "123456789");
   vTaskDelay(pdMS_TO_TICKS(1200));
   tft_ec11_draw_text(10, 80, 12, "99");
-  puts("Verwacht alleen 99; oude tekens gewist; geen wrapping");
+  puts("Expect only 99; old characters cleared; no wrapping");
 }
 
 //-- The first four lines together cover the complete printable ASCII range
@@ -259,7 +502,7 @@ static void draw_font_matrix_overview(void)
   }
 }
 
-//-- Pixel-height text API demo (11..20 px). The demo always draws with a
+//-- Pixel-height text API demo (12..22 px). The demo always draws with a
 //-- high-contrast white-on-black pair so the small counters in 8, e and a
 //-- can be judged fairly, regular versus bold.
 #define PX_SAMPLE_LINE "0123456789 0O 1Il 5S 8B gjpqy ,.:;!? _@"
@@ -278,7 +521,7 @@ static void draw_px_sample(int height_px, bool bold)
   tft_ec11_font_metrics_t metrics;
   if (tft_ec11_get_font_metrics_px(height_px, &metrics) != ESP_OK)
   {
-    puts("Onondersteunde pixelhoogte");
+    puts("Unsupported pixel height");
     return;
   }
   const uint16_t background = TFT_EC11_BLACK;
@@ -348,8 +591,8 @@ static void draw_px_sample(int height_px, bool bold)
     if (page + 1 < page_count)
     {
       char next_line[8];
-      printf("Pagina %d/%d (%d px %s) - [Enter] voor volgende pagina\n", page + 1, page_count,
-             height_px, bold ? "VET" : "normaal");
+      printf("Page %d/%d (%d px %s) - [Enter] for the next page\n", page + 1, page_count, height_px,
+             bold ? "BOLD" : "regular");
       fflush(stdout);
       if (!read_line(next_line, sizeof(next_line)))
       {
@@ -357,8 +600,8 @@ static void draw_px_sample(int height_px, bool bold)
       }
     }
   }
-  printf("Volledige ASCII-proef %d px %s klaar (advance %u px, cel %u px)\n", height_px,
-         bold ? "VET" : "normaal", (unsigned)metrics.advance_px, (unsigned)metrics.cell_height_px);
+  printf("Full ASCII sample %d px %s done (advance %u px, cell %u px)\n", height_px,
+         bold ? "BOLD" : "regular", (unsigned)metrics.advance_px, (unsigned)metrics.cell_height_px);
 }
 
 //-- Cell-height ruler: a solid reference rectangle per cell row with the
@@ -369,7 +612,7 @@ static void px_reference_demo(int height_px)
   tft_ec11_font_metrics_t metrics;
   if (tft_ec11_get_font_metrics_px(height_px, &metrics) != ESP_OK)
   {
-    puts("Onondersteunde pixelhoogte");
+    puts("Unsupported pixel height");
     return;
   }
   const uint16_t background = TFT_EC11_BLACK;
@@ -394,7 +637,7 @@ static void px_reference_demo(int height_px)
     tft_ec11_draw_text_px_bold(0, y + cell_height, PX_SAMPLE_LINE, height_px, background,
                                foreground, true);
   }
-  printf("Referentie %d px: blauwe blokken zijn exact %u px hoog; witte regels normaal en vet\n",
+  printf("Reference %d px: blue blocks are exactly %u px tall; white lines regular and bold\n",
          height_px, (unsigned)metrics.cell_height_px);
 }
 
@@ -406,19 +649,19 @@ static void px_replace_demo(int height_px)
   tft_ec11_font_metrics_t metrics;
   if (tft_ec11_get_font_metrics_px(height_px, &metrics) != ESP_OK)
   {
-    puts("Onondersteunde pixelhoogte");
+    puts("Unsupported pixel height");
     return;
   }
   const uint16_t background = TFT_EC11_BLACK;
   const uint16_t foreground = TFT_EC11_WHITE;
   const int x = 8;
   const int y = tft_ec11_height() / 2 - metrics.cell_height_px;
-  const char* long_label = "Vermogen 123456789 W";
-  const char* short_label = "Klaar 5 W";
+  const char* long_label = "Power 123456789 W";
+  const char* short_label = "Ready 5 W";
 
   tft_ec11_clear();
   tft_ec11_draw_text_px(x, y, long_label, height_px, background, foreground);
-  printf("Lange label getekend op x=%d y=%d (%d px); [Enter] na controle\n", x, y, height_px);
+  printf("Long label drawn at x=%d y=%d (%d px); press [Enter] after checking\n", x, y, height_px);
   fflush(stdout);
   char wait_line[8];
   if (!read_line(wait_line, sizeof(wait_line)))
@@ -428,7 +671,7 @@ static void px_replace_demo(int height_px)
   tft_ec11_fill_rect(x, y, (int)strlen(long_label) * metrics.advance_px, metrics.cell_height_px,
                      background);
   tft_ec11_draw_text_px(x, y, short_label, height_px, background, foreground);
-  printf("Kort label gezet; verwachting: geen lossepixels rechts van 'Klaar 5 W'\n");
+  printf("Short label set; expect no leftover pixels right of 'Ready 5 W'\n");
 }
 
 //-- Clipping test: partially offscreen draws must clip (ESP_OK), a draw
@@ -439,7 +682,7 @@ static void px_clipping_demo(int height_px)
   tft_ec11_font_metrics_t metrics;
   if (tft_ec11_get_font_metrics_px(height_px, &metrics) != ESP_OK)
   {
-    puts("Onondersteunde pixelhoogte");
+    puts("Unsupported pixel height");
     return;
   }
   const uint16_t background = TFT_EC11_BLACK;
@@ -449,20 +692,19 @@ static void px_clipping_demo(int height_px)
   const int advance = metrics.advance_px;
 
   tft_ec11_clear();
-  esp_err_t right = tft_ec11_draw_text_px(screen_width - 3 * advance, 8, "CLIP RECHTS 0123456789",
+  esp_err_t right = tft_ec11_draw_text_px(screen_width - 3 * advance, 8, "CLIP RIGHT 0123456789",
                                           height_px, background, foreground);
   esp_err_t bottom =
-      tft_ec11_draw_text_px(0, screen_height - metrics.cell_height_px / 2, "CLIP ONDER 0123456789",
+      tft_ec11_draw_text_px(0, screen_height - metrics.cell_height_px / 2, "CLIP BOTTOM 0123456789",
                             height_px, background, foreground);
-  esp_err_t offscreen = tft_ec11_draw_text_px(screen_width + 10, 8, "HELEMAAL BUITEN", height_px,
+  esp_err_t offscreen = tft_ec11_draw_text_px(screen_width + 10, 8, "FULLY OFFSCREEN", height_px,
                                               background, foreground);
-  esp_err_t negative =
-      tft_ec11_draw_text_px(-2 * advance, screen_height - advance, "LINKSBUITEN DEELS", height_px,
-                            background, foreground);
-  printf("Clip rechts=%s, clip onder=%s, helemaal buiten=%s, links deels=%s\n",
+  esp_err_t negative = tft_ec11_draw_text_px(-2 * advance, screen_height - advance, "LEFT PARTIAL",
+                                             height_px, background, foreground);
+  printf("Clip right=%s, clip bottom=%s, fully offscreen=%s, left partial=%s\n",
          esp_err_to_name(right), esp_err_to_name(bottom), esp_err_to_name(offscreen),
          esp_err_to_name(negative));
-  puts("Verwacht: deels = OK en afgeknipt, helemaal buiten = INVALID_ARG");
+  puts("Expect: partial = OK and clipped, fully offscreen = INVALID_ARG");
 }
 
 //-- One browser page: every printable ASCII character (32..126) at the
@@ -535,124 +777,58 @@ static void draw_px_browser_page(int height_px, int source_index)
   }
 }
 
-//-- Pixel-size browser (text-settings option 9): clears the screen and
-//-- starts at the smallest pixel height. Every rotary encoder turn moves to
-//-- the next size (turning the other way goes to the previous one); after
-//-- the largest height it wraps back to the smallest and vice versa. The
-//-- encoder button steps through the registered sources of the current
-//-- height (development candidate review, fontsChoice.md D7): source 1 is
-//-- the shipping face, higher numbers are the review candidates; after the
-//-- last source the button ends the browser and returns to the text menu.
-static void px_size_browser(void)
+//-- One step of the all-characters pixel-size browser: the size label is
+//-- drawn top-left with the 15 px cell and every printable character below
+//-- it at the new height. The heights wrap (after the largest comes the
+//-- smallest and vice versa) and a new height starts at the shipping
+//-- source again. Used by both the rotary encoder and the menu, so the
+//-- font sizes can be reviewed from the console and from the knob alike.
+static void px_browser_step(int* height_px, int* source_index, int direction)
 {
-  int height_px = TFT_EC11_FONT_MIN_HEIGHT_PX;
-  int source_index = 0;
-  int source_count = tft_ec11_font_px_source_count(height_px);
-
-  puts("Encoder doorloopt de pixelgroottes 11..20 px (na de grootste terug naar de "
-       "kleinste); encoderknop = één stap naar de volgende bron, na de laatste bron "
-       "terug naar het tekstmenu.");
-  //-- One physical button press queues two events (press + release), and
-  //-- presses made while a serial menu owned the console are still queued.
-  //-- Drop everything that is pending so the browser only reacts to fresh
-  //-- input, and act on the press edge only: one click = one source step.
+  *height_px += direction;
+  if (*height_px > TFT_EC11_FONT_MAX_HEIGHT_PX)
   {
-    tft_ec11_event_t stale;
-    while (tft_ec11_get_event(&stale, 0))
-    {
-    }
+    *height_px = TFT_EC11_FONT_MIN_HEIGHT_PX;
   }
-  draw_px_browser_page(height_px, source_index);
-  printf("Pixelhoogte: %d px (bron %d/%d)\n", height_px, source_index + 1, source_count);
-
-  while (true)
+  else if (*height_px < TFT_EC11_FONT_MIN_HEIGHT_PX)
   {
-    tft_ec11_event_t event;
-    if (!tft_ec11_get_event(&event, pdMS_TO_TICKS(100)))
-    {
-      continue;
-    }
-    if (event.type == TFT_EC11_EVENT_ENCODER_BUTTON && event.press == TFT_EC11_PRESS_DOWN)
-    {
-      source_index++;
-      if (source_index < source_count)
-      {
-        draw_px_browser_page(height_px, source_index);
-        printf("Pixelhoogte: %d px (bron %d/%d)\n", height_px, source_index + 1, source_count);
-        continue;
-      }
-      //-- Leave the browser with the shipping face selected again so the
-      //-- other demos keep using the production layout. The screen keeps
-      //-- the last page as a reference, so add an on-screen hint that the
-      //-- keyboard (pc console) owns the selection again.
-      tft_ec11_font_px_select_source(0);
-      tft_ec11_draw_text_px(4, 4, "TERUG NAAR TEKSTMENU - KEUZE OP DE PC",
-                            PX_BROWSER_TITLE_HEIGHT_PX, TFT_EC11_BLACK, TFT_EC11_WHITE);
-      printf("Pixelgrootte %d px; terug naar het tekstmenu\n", height_px);
-      return;
-    }
-    if (event.type != TFT_EC11_EVENT_ROTATE || event.steps == 0)
-    {
-      continue;
-    }
-    height_px += (event.steps > 0) ? 1 : -1;
-    if (height_px > TFT_EC11_FONT_MAX_HEIGHT_PX)
-    {
-      height_px = TFT_EC11_FONT_MIN_HEIGHT_PX;
-    }
-    else if (height_px < TFT_EC11_FONT_MIN_HEIGHT_PX)
-    {
-      height_px = TFT_EC11_FONT_MAX_HEIGHT_PX;
-    }
-    //-- A new height always starts at the shipping source again.
-    source_index = 0;
-    source_count = tft_ec11_font_px_source_count(height_px);
-    draw_px_browser_page(height_px, source_index);
-    printf("Pixelhoogte: %d px (bron %d/%d)\n", height_px, source_index + 1, source_count);
+    *height_px = TFT_EC11_FONT_MAX_HEIGHT_PX;
   }
+  *source_index = 0;
+  draw_px_browser_page(*height_px, *source_index);
+  printf("Pixel height: %d px (source 1/%d)\n", *height_px,
+         tft_ec11_font_px_source_count(*height_px));
 }
 
-//-- Height selector for the pixel-height API: defaults to 11 px (the
-//-- recommended starting size) and cycles 11 -> 20 -> 11 in order.
+//-- Height selector for the pixel-height API: defaults to 14 px (the
+//-- recommended starting size) and cycles 14 -> 22 -> 14 in order.
 static void px_height_menu(void)
 {
-  static int px_height = 11;
-  char line[64];
+  static int px_height = 14;
 
   while (true)
   {
     tft_ec11_font_metrics_t metrics;
     bool metrics_ok = (tft_ec11_get_font_metrics_px(px_height, &metrics) == ESP_OK);
-    printf("\n=== PIXELHOOGTE TEKENAPI %d..%d px (huidig %d px) ===\n"
-           "1  pixelhoogte volgende (11..20, standaard 11)\n"
-           "2  volledige ASCII-proef normaal\n"
-           "3  volledige ASCII-proef VET\n"
-           "4  vergelijkingsregels + referentieblokken (celhoogte-control)\n"
-           "5  lang label door kort label vervangen (metrics + fill_rect)\n"
-           "6  afgeknipte tekst bij de schermranden\n"
-           "8  terug naar hoofdmenu\n",
+    printf("\n=== PIXEL HEIGHT TEXT API %d..%d px (current %d px) ===\n"
+           "1  next pixel height (12..22, default 14)\n"
+           "2  full ASCII sample regular\n"
+           "3  full ASCII sample BOLD\n"
+           "4  comparison lines + reference blocks (cell height check)\n"
+           "5  replace a long label with a short one (metrics + fill_rect)\n"
+           "6  text clipped at the screen edges\n"
+           "9  return to the text menu\n",
            TFT_EC11_FONT_MIN_HEIGHT_PX, TFT_EC11_FONT_MAX_HEIGHT_PX, px_height);
     if (metrics_ok)
     {
-      printf("Metrics %d px: advance %u px, celhoogte %u px\n", px_height,
+      printf("Metrics %d px: advance %u px, cell height %u px\n", px_height,
              (unsigned)metrics.advance_px, (unsigned)metrics.cell_height_px);
     }
-    write(STDOUT_FILENO, "Pixel keuze => ", 15);
-    fsync(STDOUT_FILENO);
 
-    if (!read_line(line, sizeof(line)))
+    int choice = read_menu_choice("Pixel choice => ");
+    if (choice == EOF)
     {
       return;
-    }
-
-    char choice = 0;
-    for (char* p = line; *p; p++)
-    {
-      if (isdigit((unsigned char)*p))
-      {
-        choice = *p;
-        break;
-      }
     }
 
     switch (choice)
@@ -660,7 +836,7 @@ static void px_height_menu(void)
     case '1':
       px_height =
           (px_height >= TFT_EC11_FONT_MAX_HEIGHT_PX) ? TFT_EC11_FONT_MIN_HEIGHT_PX : px_height + 1;
-      printf("Pixelhoogte: %d px\n", px_height);
+      printf("Pixel height: %d px\n", px_height);
       break;
     case '2':
       draw_px_sample(px_height, false);
@@ -677,19 +853,19 @@ static void px_height_menu(void)
     case '6':
       px_clipping_demo(px_height);
       break;
-    case '8':
+    case '9':
       return;
     default:
-      puts("Gebruik 1, 2, 3, 4, 5, 6 of 8");
+      puts("Use 1, 2, 3, 4, 5, 6 or 9");
       break;
     }
   }
 }
 
-//-- start_with_px_browser makes sub-option 9 (the pixel-size browser)
-//-- active immediately on entry, before the text menu is shown; it is
-//-- used for the startup default.
-static void text_settings_menu(bool start_with_px_browser)
+//-- Legacy text settings (faces, colours, scale and position) plus the
+//-- custom-text draw. The selection is static, so it stays active across
+//-- the text menu visits (also while the browser owns the encoder).
+static void text_settings_menu(void)
 {
   static const uint16_t text_colors[] = {TFT_EC11_WHITE, TFT_EC11_YELLOW, TFT_EC11_CYAN,
                                          TFT_EC11_RED, TFT_EC11_GREEN};
@@ -707,11 +883,6 @@ static void text_settings_menu(bool start_with_px_browser)
 
   while (true)
   {
-    if (start_with_px_browser)
-    {
-      start_with_px_browser = false;
-      px_size_browser();
-    }
     tft_ec11_text_style_t style = tft_ec11_get_text_style();
     for (size_t i = 0; i < sizeof(background_colors) / sizeof(background_colors[0]); i++)
     {
@@ -729,7 +900,7 @@ static void text_settings_menu(bool start_with_px_browser)
         break;
       }
     }
-    printf("\n0  standaardoverzicht matrixgroottes (alle faces)\n"
+    printf("\n0  standard overview matrix sizes (all faces)\n"
            "1  background: %s\n"
            "2  font size: %u\n"
            "3  font color: %s\n"
@@ -737,26 +908,14 @@ static void text_settings_menu(bool start_with_px_browser)
            "5  y-position: %d\n"
            "6  enter text\n"
            "7  show selected settings\n"
-           "8  return to main menu\n"
-           "9  pixelgrootte-browser 11..20 px (draai = hoogte, knop = bron wisselen)\n",
+           "9  return to the text menu\n",
            background_names[background_index], style.font_scale, text_color_names[text_color_index],
            text_x, text_y);
-    write(STDOUT_FILENO, "Text choice => ", 15);
-    fsync(STDOUT_FILENO);
 
-    if (!read_line(line, sizeof(line)))
+    int choice = read_menu_choice("Text choice => ");
+    if (choice == EOF)
     {
       return;
-    }
-
-    char choice = 0;
-    for (char* p = line; *p; p++)
-    {
-      if (isdigit((unsigned char)*p))
-      {
-        choice = *p;
-        break;
-      }
     }
 
     switch (choice)
@@ -784,7 +943,7 @@ static void text_settings_menu(bool start_with_px_browser)
       int* coordinate = choice == '4' ? &text_x : &text_y;
       int maximum = choice == '4' ? tft_ec11_width() - 1 : tft_ec11_height() - 1;
       char prompt[16];
-      snprintf(prompt, sizeof(prompt), "%c-pos: ", position_choice);
+      snprintf(prompt, sizeof(prompt), "%c pos: ", position_choice);
       write(STDOUT_FILENO, prompt, strlen(prompt));
       fsync(STDOUT_FILENO);
       if (read_line(line, sizeof(line)))
@@ -827,17 +986,144 @@ static void text_settings_menu(bool start_with_px_browser)
       break;
     case '0':
       draw_font_matrix_overview();
-      puts("Standaardoverzicht: matrixcodes van boven naar beneden, elke regel in zijn eigen face");
+      puts("Standard overview: matrix codes from top to bottom, each line in its own face");
       break;
-    case '8':
-      return;
     case '9':
-      px_size_browser();
-      break;
+      return;
     default:
-      puts("Use 0, 1, 2, 3, 4, 5, 6, 7, 8, or 9");
+      puts("Use 0, 1, 2, 3, 4, 5, 6, 7 or 9");
       break;
     }
+  }
+}
+
+//-- Text submenu (startup default): a live mode in which the serial menu
+//-- stays constantly active while the rotary encoder loops through the
+//-- all-characters pages of every pixel height (12..22 px). A turn steps
+//-- to the next/previous height (wrapping at the ends); the same stepping
+//-- is available from the menu, so the font sizes can be reviewed from the
+//-- console and from the knob alike. Neither physical button can ever
+//-- leave this default menu: the encoder button only steps through the
+//-- registered sources when one height has several (development candidate
+//-- review, fontsChoice.md D7) and does nothing otherwise, and the aux
+//-- button is ignored here. Typing 9 is the only way back to the main menu.
+static void text_tests_menu(bool draw_on_entry)
+{
+  static int px_height = TFT_EC11_FONT_MIN_HEIGHT_PX;
+  static int source_index = 0;
+  bool show_menu = true;
+
+  drain_events();
+  if (draw_on_entry)
+  {
+    draw_px_browser_page(px_height, source_index);
+    printf("Pixel height: %d px (source 1/%d)\n", px_height,
+           tft_ec11_font_px_source_count(px_height));
+  }
+
+  while (true)
+  {
+    int choice = 0;
+
+    if (show_menu)
+    {
+      printf("\n=== TEXT TESTS === (current pixel height %d px)\n"
+             "1  pixel height next + show all characters (12..22 px)\n"
+             "2  pixel height previous + show all characters\n"
+             "3  show all characters at the current pixel height\n"
+             "4  pixel-height API tests (samples, blocks, replace, clipping)\n"
+             "5  legacy text settings and custom text (6x8, 8x12, 9x16)\n"
+             "6  text overwrite / no-wrap test\n"
+             "7  right-edge clipping test\n"
+             "8  font size 2 sample\n"
+             "9  return to main menu\n"
+             "The rotary encoder steps the same sizes while this menu stays active; the\n"
+             "buttons never leave this menu.\n",
+             px_height);
+      show_menu = false;
+    }
+
+    //-- Console and event queue are watched together: the menu keeps
+    //-- working while the encoder browses the font sizes.
+    while (true)
+    {
+      tft_ec11_event_t event;
+      char line[64];
+
+      while (tft_ec11_get_event(&event, 0))
+      {
+        if (event.type == TFT_EC11_EVENT_ROTATE && event.steps != 0)
+        {
+          px_browser_step(&px_height, &source_index, (event.steps > 0) ? 1 : -1);
+        }
+        else if (event.type == TFT_EC11_EVENT_ENCODER_BUTTON && event.press == TFT_EC11_PRESS_DOWN)
+        {
+          int source_count = tft_ec11_font_px_source_count(px_height);
+          if (source_count > 1)
+          {
+            source_index = (source_index + 1) % source_count;
+            draw_px_browser_page(px_height, source_index);
+            printf("Pixel height: %d px (source %d/%d)\n", px_height, source_index + 1,
+                   source_count);
+          }
+        }
+      }
+
+      if (poll_menu_line(line, sizeof(line)))
+      {
+        for (char* p = line; *p; p++)
+        {
+          if (isdigit((unsigned char)*p))
+          {
+            choice = (unsigned char)*p;
+            break;
+          }
+        }
+        break;
+      }
+
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+    switch (choice)
+    {
+    case '1':
+      px_browser_step(&px_height, &source_index, 1);
+      break;
+    case '2':
+      px_browser_step(&px_height, &source_index, -1);
+      break;
+    case '3':
+      draw_px_browser_page(px_height, source_index);
+      printf("Pixel height: %d px (source %d/%d)\n", px_height, source_index + 1,
+             tft_ec11_font_px_source_count(px_height));
+      break;
+    case '4':
+      px_height_menu();
+      drain_events();
+      break;
+    case '5':
+      text_settings_menu();
+      drain_events();
+      break;
+    case '6':
+      text_overwrite();
+      break;
+    case '7':
+      tft_ec11_draw_text(tft_ec11_width() - 24, 10, 20, "NO WRAP PAST EDGE");
+      puts("Text must clip at the right edge and must not wrap");
+      break;
+    case '8':
+      tft_ec11_set_text_style(TFT_EC11_CYAN, 2);
+      tft_ec11_draw_text(5, 30, 20, "FONT CYAN SIZE 2");
+      break;
+    case '9':
+      return;
+    default:
+      puts("Use 1, 2, 3, 4, 5, 6, 7, 8 or 9");
+      break;
+    }
+    show_menu = true;
   }
 }
 
@@ -847,30 +1133,19 @@ static void sd_card_menu(void)
 
   while (true)
   {
-    printf("\n=== SDcard === (%s)\n"
-           "1  Initialize SDcard\n"
-           "2  Format SDcard\n"
-           "3  Write Testfile\n"
-           "4  Append Testfile\n"
-           "5  Read TestFile\n"
+    printf("\n=== SD card === (%s)\n"
+           "1  Initialize SD card\n"
+           "2  Format SD card\n"
+           "3  Write test file\n"
+           "4  Append test file\n"
+           "5  Read test file\n"
            "9  Return to main menu\n",
-           sd_card_test_is_present() ? "SDcard detected" : "No SDcard detected");
-    write(STDOUT_FILENO, "SDcard choice => ", 17);
-    fsync(STDOUT_FILENO);
+           sd_card_test_is_present() ? "SD card detected" : "No SD card detected");
 
-    if (!read_line(line, sizeof(line)))
+    int choice = read_menu_choice("SD card choice => ");
+    if (choice == EOF)
     {
       return;
-    }
-
-    char choice = 0;
-    for (char* p = line; *p; p++)
-    {
-      if (isdigit((unsigned char)*p))
-      {
-        choice = *p;
-        break;
-      }
     }
 
     switch (choice)
@@ -878,13 +1153,13 @@ static void sd_card_menu(void)
     case '1':
       if (sd_card_test_init() == ESP_OK)
       {
-        puts("SDcard initialized");
+        puts("SD card initialized");
       }
       break;
     case '2':
       if (sd_card_test_format() == ESP_OK)
       {
-        puts("SDcard formatted");
+        puts("SD card formatted");
       }
       break;
     case '3':
@@ -894,7 +1169,7 @@ static void sd_card_menu(void)
       fsync(STDOUT_FILENO);
       if (read_line(line, sizeof(line)) && sd_card_test_write(line) == ESP_OK)
       {
-        puts("Testfile written");
+        puts("Test file written");
       }
       break;
     }
@@ -905,7 +1180,7 @@ static void sd_card_menu(void)
       fsync(STDOUT_FILENO);
       if (read_line(line, sizeof(line)) && sd_card_test_append(line) == ESP_OK)
       {
-        puts("Testfile appended");
+        puts("Test file appended");
       }
       break;
     }
@@ -915,7 +1190,67 @@ static void sd_card_menu(void)
     case '9':
       return;
     default:
-      puts("Use 1, 2, 3, 4, 5, or 9");
+      puts("Use 1, 2, 3, 4, 5 or 9");
+      break;
+    }
+  }
+}
+
+//-- Other tests submenu: everything that does not belong to the position,
+//-- colour, text or SD card groups.
+static void other_menu(void)
+{
+  while (true)
+  {
+    printf("\n=== OTHER TESTS ===\n"
+           "1  events check (encoder and aux button live; [Enter] stops)\n"
+           "2  backlight off for 5 seconds and on again\n"
+           "3  clear the screen\n"
+           "4  dimensions and current text style\n"
+           "5  combined self-test (corners, colours, overwrite, partial)\n"
+           "9  return to main menu\n");
+
+    int choice = read_menu_choice("Other choice => ");
+    if (choice == EOF)
+    {
+      return;
+    }
+
+    switch (choice)
+    {
+    case '1':
+      events_check();
+      break;
+    case '2':
+      tft_ec11_set_backlight(false);
+      vTaskDelay(pdMS_TO_TICKS(5000));
+      tft_ec11_set_backlight(true);
+      puts("Backlight back on");
+      break;
+    case '3':
+      tft_ec11_clear();
+      break;
+    case '4':
+    {
+      tft_ec11_text_style_t s = tft_ec11_get_text_style();
+      printf("%ux%u bg=%04X fg=%04X scale=%u\n", tft_ec11_width(), tft_ec11_height(), s.background,
+             s.foreground, s.font_scale);
+      break;
+    }
+    case '5':
+      for (int i = 0; i < 4; i++)
+      {
+        corner(i);
+      }
+      color_reference();
+      text_overwrite();
+      partial();
+      puts("Combined self-test done");
+      break;
+    case '9':
+      return;
+    default:
+      puts("Use 1, 2, 3, 4, 5 or 9");
       break;
     }
   }
@@ -927,168 +1262,55 @@ void app_main(void)
   ESP_ERROR_CHECK(tft_ec11_init());
   ESP_ERROR_CHECK(tft_ec11_inputs_start(32));
 
-  char line[64];
-  uint8_t rotation = CONFIG_TFT_EC11_DEFAULT_ROTATION;
-  menu(rotation);
+  //-- All console input flows through the reader task and its queue, so the
+  //-- text tests menu can watch console and event queue together without
+  //-- ever blocking on stdin (see console_rx_task).
+  s_console_queue = xQueueCreate(CONSOLE_QUEUE_LENGTH, sizeof(char));
+  ESP_ERROR_CHECK(s_console_queue != NULL ? ESP_OK : ESP_ERR_NO_MEM);
+  xTaskCreate(console_rx_task, "console_rx", 3072, NULL, 5, NULL);
 
-  //-- Startup/restart default: option J (text settings) with sub-option 9
-  //-- (the pixel-size browser) active. The encoder button ends the browser
-  //-- and lands in the text-settings menu, where 8 returns to the main
-  //-- menu.
-  text_settings_menu(true);
+  menu();
+
+  //-- Startup default: the text tests with the all-characters page shown
+  //-- (size label in 15 px top-left, every character below it). The rotary
+  //-- encoder loops through the font sizes while the menu keeps working;
+  //-- neither the aux button nor the encoder button can ever leave this
+  //-- default menu - typing 9 is the way back to the main menu.
+  text_tests_menu(true);
+  menu();
 
   while (true)
   {
-    write(STDOUT_FILENO, "Choice => ", 10);
-    fsync(STDOUT_FILENO);
-
-    if (!read_line(line, sizeof(line)))
+    int choice = read_menu_choice("Choice => ");
+    if (choice == EOF)
     {
       break;
     }
 
-    //-- The pixel-height text API has the one numeric main-menu choice
-    //-- (every A-Z letter is taken by the legacy display tests).
-    if (strstr(line, "10") != NULL)
+    switch (choice)
     {
-      px_height_menu();
+    case '1':
+      position_menu();
+      break;
+    case '2':
+      color_menu();
+      break;
+    case '3':
+      text_tests_menu(false);
+      break;
+    case '4':
+      sd_card_menu();
+      break;
+    case '5':
+      other_menu();
+      break;
+    default:
+      menu();
       continue;
     }
 
-    char c = 0;
-
-    for (char* p = line; *p; p++)
-    {
-      if (isalpha((unsigned char)*p))
-      {
-        c = toupper((unsigned char)*p);
-        break;
-      }
-    }
-
-    if (!c)
-    {
-      menu(rotation);
-      continue;
-    }
-
-    if (c >= 'A' && c <= 'D')
-    {
-      corner(c - 'A');
-    }
-    else
-    {
-      switch (c)
-      {
-      case 'E':
-        stripes(true);
-        break;
-      case 'F':
-        stripes(false);
-        break;
-      case 'G':
-        color_reference();
-        break;
-      case 'H':
-        rotation = (rotation + 1) & 3;
-        tft_ec11_set_rotation(rotation);
-        tft_ec11_clear();
-        printf("Rotatie %u, afmetingen %ux%u\n", rotation, tft_ec11_width(), tft_ec11_height());
-        menu(rotation);
-        break;
-      case 'I':
-      {
-        static const uint16_t background_colors[] = {TFT_EC11_BLACK, TFT_EC11_BLUE, TFT_EC11_WHITE,
-                                                     TFT_EC11_YELLOW};
-        size_t current = 0;
-        tft_ec11_text_style_t style = tft_ec11_get_text_style();
-        for (size_t i = 0; i < sizeof(background_colors) / sizeof(background_colors[0]); i++)
-        {
-          if (background_colors[i] == style.background)
-          {
-            current = i;
-            break;
-          }
-        }
-        tft_ec11_set_background(background_colors[(current + 1) % (sizeof(background_colors) /
-                                                                   sizeof(background_colors[0]))]);
-        tft_ec11_clear();
-        printf("Achtergrond %04X\n", tft_ec11_get_text_style().background);
-        break;
-      }
-      case 'J':
-        text_settings_menu(false);
-        break;
-      case 'K':
-        tft_ec11_set_text_style(TFT_EC11_CYAN, 2);
-        tft_ec11_draw_text(5, 30, 20, "FONT CYAN SIZE 2");
-        break;
-      case 'L':
-        text_overwrite();
-        break;
-      case 'M':
-        sd_card_menu();
-        break;
-      case 'N':
-        full_refresh();
-        break;
-      case 'O':
-        partial();
-        break;
-      case 'P':
-        tft_ec11_set_inversion(false);
-        puts("INV OFF");
-        break;
-      case 'Q':
-        tft_ec11_set_inversion(true);
-        puts("INV ON");
-        break;
-      case 'R':
-        tft_ec11_set_backlight(false);
-        vTaskDelay(pdMS_TO_TICKS(5000));
-        tft_ec11_set_backlight(true);
-        puts("Backlight weer aan");
-        break;
-      case 'S':
-        tft_ec11_clear();
-        break;
-      case 'T':
-      {
-        tft_ec11_text_style_t s = tft_ec11_get_text_style();
-        printf("%ux%u bg=%04X fg=%04X scale=%u\n", tft_ec11_width(), tft_ec11_height(),
-               s.background, s.foreground, s.font_scale);
-        break;
-      }
-      case 'U':
-        events(10, TFT_EC11_EVENT_ROTATE);
-        break;
-      case 'V':
-        events(10, TFT_EC11_EVENT_ENCODER_BUTTON);
-        break;
-      case 'W':
-        events(10, TFT_EC11_EVENT_AUX_BUTTON);
-        break;
-      case 'X':
-        events(30, -1);
-        break;
-      case 'Y':
-        tft_ec11_draw_text(tft_ec11_width() - 24, 10, 20, "NO WRAP PAST EDGE");
-        puts("Tekst moet aan rechterrand clippen en niet wrappen");
-        break;
-      case 'Z':
-        for (int i = 0; i < 4; i++)
-        {
-          corner(i);
-        }
-        color_reference();
-        text_overwrite();
-        partial();
-        puts("Gecombineerde self-test gereed");
-        break;
-      default:
-        puts("Ongeldige keuze; A t/m Z + Enter");
-        break;
-      }
-    }
+    //-- A submenu was left (every submenu returns on 9): show the main menu
+    //-- again so it is visible, not only implied by the prompt.
+    menu();
   }
 }
