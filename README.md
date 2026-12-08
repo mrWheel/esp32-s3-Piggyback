@@ -1,5 +1,5 @@
 <!--
-fileVersion: [14] - 06-12-26 - 16:10
+fileVersion: [15] - 08-12-26 - 14:30
 -->
 # esp32_s3_piggyback
 
@@ -79,7 +79,7 @@ void app_main(void)
 ## Font engine
 
 All text drawing runs through a FreeType engine (`espressif/freetype` 2.15.0) that renders
-**DejaVu Sans Mono Regular** monochrome with hinting on the ST7789 panel. The scaled
+**DejaVu Sans Mono Bold** monochrome with hinting on the ST7789 panel. The scaled
 compatibility entry points keep their established cells and advances and the pixel-height API
 calibrates every exposed height to its exact cell; only the glyph shapes became real TrueType
 outlines: lowercase is always lowercase and accented letters get real accent glyphs.
@@ -99,12 +99,12 @@ splits into `ascent_px` rows (from the top of the cell through the baseline row,
 sits at row `ascent_px - 1`) and `descent_px` descender rows below it;
 `ascent_px + descent_px == cell_height_px`.
 
-Measured with the embedded DejaVu Sans Mono asset:
+Measured with the embedded DejaVu Sans Mono Bold asset:
 
 | Height (px) | Advance (px) | Ascent (px) | Descent (px) |
 | ---: | ---: | ---: | ---: |
-| 16 | 11 | 13 | 3 |
-| 17 | 11 | 14 | 3 |
+| 16 | 10 | 13 | 3 |
+| 17 | 10 | 14 | 3 |
 | 18 (default) | 10 | 14 | 4 |
 | 19 | 11 | 15 | 4 |
 | 20 | 12 | 16 | 4 |
@@ -129,7 +129,7 @@ if (err == ESP_OK)
   `ESP_ERR_INVALID_ARG` (same empty-string convention as the other native text entry points)
   before any LCD transfer; a requestable height between two exposed sizes reports the metrics
   of the height it snaps up to (`cell_height_px` is the snapped height).
-- `tft_ec11_draw_text_px()` draws with the Regular face.
+- `tft_ec11_draw_text_px()` draws with the shipped Bold face.
 - The draw first clears exactly its own cells (decoded character count x advance, ascent plus
   descent rows deep) with the background colour, so the descent rows below the baseline are
   cleared and repainted like the rest of the cell. To replace a longer label with a shorter one,
@@ -159,7 +159,7 @@ with `ESP_ERR_NOT_SUPPORTED` instead of silently dropping glyphs at draw time.
 
 ### Font sources and license
 
-By default the engine draws with the **DejaVu Sans Mono Regular TTF embedded in the firmware**
+By default the engine draws with the **DejaVu Sans Mono Bold TTF embedded in the firmware**
 (linked binary data, opened with `FT_New_Memory_Face` - no RAM copy of the font is made;
 Kconfig `TFT_EC11_FONT_EMBED`, default `y`).
 
@@ -169,7 +169,7 @@ Kconfig `TFT_EC11_FONT_EMBED`, default `y`).
 ```c
 tft_ec11_font_source_t source;
 memset(&source, 0, sizeof(source));
-source.vfs_path = "/fonts/DejaVuSansMono.ttf";
+source.vfs_path = "/fonts/DejaVuSansMono-Bold.ttf";
 ESP_ERROR_CHECK(tft_ec11_font_set_source(TFT_EC11_FONT_STYLE_REGULAR, &source));
 ```
 
@@ -184,7 +184,7 @@ Contract:
 - the version of the asset you provision yourself should match the embedded one (the engine
   validates monospacing and the declared repertoire either way).
 
-The shipped asset is DejaVu Sans Mono 2.37 (Regular) with the Bitstream Vera license text in
+The shipped asset is DejaVu Sans Mono 2.37 (Bold) with the Bitstream Vera license text in
 `components/esp32_s3_piggyback/assets/DejaVuSansMono-LICENSE.txt`.
 
 ### Provisioning fonts on LittleFS
@@ -416,7 +416,7 @@ string, a height outside the 12..30 px request range or an invalid style.
 
 #### `esp_err_t tft_ec11_draw_text_px(int x, int y, const char *text, int height_px, uint16_t background, uint16_t foreground)`
 
-Draws `text` with the Regular face rasterised at the requested pixel height (exposed sizes
+Draws `text` with the Bold face rasterised at the requested pixel height (exposed sizes
 16, 17, 18, 19, 20, 22, 24, 26 and 30 px; requestable heights 12..30 snap up to the next
 exposed size). `x, y` is the top-left corner of the first cell; the draw clears exactly its own
 cells (decoded character count x advance) with `background` first, then paints the lit glyph
@@ -451,7 +451,7 @@ sources and license" above for the ownership and fallback contract.
 ```c
 tft_ec11_font_source_t source;
 memset(&source, 0, sizeof(source));
-source.vfs_path = "/fonts/DejaVuSansMono.ttf";
+source.vfs_path = "/fonts/DejaVuSansMono-Bold.ttf";
 ESP_ERROR_CHECK(tft_ec11_font_set_source(TFT_EC11_FONT_STYLE_REGULAR, &source));
 ```
 

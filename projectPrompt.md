@@ -1,5 +1,5 @@
 <!--
-fileVersion: [8] - 06-12-26 - 16:10
+fileVersion: [9] - 08-12-26 - 14:30
 -->
 # esp32-s3-Piggyback - projectPrompt
 
@@ -157,7 +157,7 @@ esp32-s3-Piggyback/
 │       ├── idf_component.yml
 │       ├── include/
 │       │   └── esp32_s3_piggyback.h
-│       ├── assets/            DejaVu Sans Mono Regular TTF + Bitstream Vera
+│       ├── assets/            DejaVu Sans Mono Bold TTF + Bitstream Vera
 |       |                      license (embedded into the firmware by default via
 |       |                      CMake)
 │       └── (implementation sources: display/ST7789 driving, FreeType text 
@@ -290,7 +290,7 @@ independently configurable thresholds and use proper debounce handling.
 ## Text engine (FreeType)
 
 All drawing runs through the `espressif/freetype` component (pinned `==2.15.0` in
-`idf_component.yml`) rendering **DejaVu Sans Mono Regular**, hinted and monochrome
+`idf_component.yml`) rendering **DejaVu Sans Mono Bold**, hinted and monochrome
 (`FT_LOAD_TARGET_MONO` / `FT_RENDER_MODE_MONO`). The public entry points and their established
 geometry are unchanged; only the glyph shapes come from the font now.
 
@@ -304,9 +304,11 @@ geometry are unchanged; only the glyph shapes come from the font now.
 	  outside 12..30 px return `ESP_ERR_INVALID_ARG`. The cell splits into `ascent_px +
 	  descent_px == cell_height_px` with the baseline on row `ascent_px - 1`; descenders
 	  (g j p q y , ; _) use the descent rows. Metrics queries work before `tft_ec11_init()`.
-- Only the Regular face exists (`TFT_EC11_FONT_STYLE_REGULAR`);
+- Only the Bold face exists; the style enum keeps its single
+	  `TFT_EC11_FONT_STYLE_REGULAR` enumerator (the API is unchanged),
 	  `tft_ec11_draw_text_style_px()` takes the style
-	  explicitly, and the plain entry points are thin Regular wrappers.
+	  explicitly, and the plain entry points are thin wrappers of that
+	  one face.
 - The legacy scale API (`tft_ec11_set_text_style`, `tft_ec11_draw_text_styled` and
 	  friends) keeps its established geometry: cell height `8 x scale`, advance `6 x scale`
 	  (scale 1..3). The engine calibrates the pixel size whose rendered ink of the declared
@@ -337,7 +339,7 @@ Text encoding (identical to the drawing path of every entry point):
 
 Font sources (contract):
 
-- default: the DejaVu Sans Mono TTF linked into the firmware
+- default: the DejaVu Sans Mono Bold TTF linked into the firmware
 	  (`components/esp32_s3_piggyback/assets/`, Kconfig `TFT_EC11_FONT_EMBED` default `y`,
 	  `target_add_binary_data`, opened with `FT_New_Memory_Face` - no RAM copy);
 - `tft_ec11_font_set_source(style, source)` overrides one style with a VFS path
@@ -381,7 +383,7 @@ TFT_EC11_ENCODER_TRANSITIONS   Quadrature transitions per detent   default 4  (1
 TFT_EC11_DEBOUNCE_MS           Button debounce (ms)                default 30  (5-200)
 TFT_EC11_MEDIUM_MS             Medium press boundary (ms)          default 450  (100-3000)
 TFT_EC11_LONG_MS               Long press boundary (ms)            default 900  (200-10000)
-TFT_EC11_FONT_EMBED            Embed the DejaVu Sans Mono assets   default y
+TFT_EC11_FONT_EMBED            Embed the DejaVu Sans Mono Bold asset   default y
 ```
 
 Do not expose fixed ST7789 protocol constants (opcodes, mandatory init sequence values) as

@@ -3,7 +3,7 @@
 //-- This example walks through every font source path of the text engine:
 //--   1. the shipping default: the DejaVu Sans Mono asset embedded in the
 //--      firmware (linked binary data, opened with FT_New_Memory_Face);
-//--   2. LittleFS: the same assets served from a VFS filesystem mounted at
+//--   2. LittleFS: the same asset served from a VFS filesystem mounted at
 //--      /fonts (provisioned into the 'fonts' partition at flash time);
 //--   3. a missing file: the engine keeps the previous source and reports
 //--      the failure, falling back to the embedded face.
@@ -31,7 +31,7 @@ static const char* TAG = "font_test";
 
 #define FONT_MOUNT_POINT "/fonts"
 #define FONT_PARTITION "fonts"
-#define FONT_REGULAR_PATH FONT_MOUNT_POINT "/DejaVuSansMono.ttf"
+#define FONT_ASSET_PATH FONT_MOUNT_POINT "/DejaVuSansMono-Bold.ttf"
 #define FONT_MISSING_PATH FONT_MOUNT_POINT "/does-not-exist.ttf"
 
 //-- The demo default cell height (the component default of 18 px).
@@ -97,7 +97,7 @@ void app_main(void)
   }
   else
   {
-    err = set_file_source(TFT_EC11_FONT_STYLE_REGULAR, FONT_REGULAR_PATH);
+    err = set_file_source(TFT_EC11_FONT_STYLE_REGULAR, FONT_ASSET_PATH);
     if (err == ESP_OK)
     {
       draw_sample("littlefs assets");

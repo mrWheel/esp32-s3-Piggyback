@@ -1,7 +1,7 @@
 //-- Host-side font checker for the FreeType text engine. Compile and run on
 //-- the host (no ESP-IDF needed) to verify the rasteriser calibration, the
 //-- public height snapping and the legacy public text contracts against the
-//-- real DejaVu Sans Mono assets:
+//-- real DejaVu Sans Mono Bold asset:
 //--   cc -std=c11 -DTFT_EC11_HOST_TEST -DCONFIG_TFT_EC11_FONT_EMBED=0 \
 //--      -I tools/font_check/host_shim \
 //--      -I components/esp32_s3_piggyback/include \
@@ -12,7 +12,7 @@
 //--   ./font_check [assets-directory]
 //--   ./font_check -dump <height> [assets-directory]  ASCII-art review
 //--   ./font_check -metrics [assets-directory]        metrics table (README)
-//-- The assets directory must contain DejaVuSansMono.ttf
+//-- The assets directory must contain DejaVuSansMono-Bold.ttf
 //-- (default: components/esp32_s3_piggyback/assets).
 //-- Exits with status 1 when any check fails, so it can also be used in CI.
 //--
@@ -243,24 +243,24 @@ static int ink_of(const char* text, int height_px, tft_ec11_font_style_t style)
 static bool configure_embedded_sources(const char* assets_dir)
 {
   char path[512];
-  size_t reg_len = 0;
-  uint8_t* reg = NULL;
+  size_t font_len = 0;
+  uint8_t* font = NULL;
   bool ok = false;
-  tft_ec11_font_source_t src_reg;
+  tft_ec11_font_source_t src;
 
-  snprintf(path, sizeof(path), "%s/DejaVuSansMono.ttf", assets_dir);
-  reg = read_file(path, &reg_len);
-  if (!reg)
+  snprintf(path, sizeof(path), "%s/DejaVuSansMono-Bold.ttf", assets_dir);
+  font = read_file(path, &font_len);
+  if (!font)
   {
-    fprintf(stderr, "cannot read the DejaVu Sans Mono asset from '%s'\n", assets_dir);
+    fprintf(stderr, "cannot read the DejaVu Sans Mono Bold asset from '%s'\n", assets_dir);
     goto done;
   }
-  memset(&src_reg, 0, sizeof(src_reg));
-  src_reg.memory_bytes = reg;
-  src_reg.memory_length = reg_len;
-  ok = (piggy_text_set_source(TFT_EC11_FONT_STYLE_REGULAR, &src_reg) == ESP_OK);
+  memset(&src, 0, sizeof(src));
+  src.memory_bytes = font;
+  src.memory_length = font_len;
+  ok = (piggy_text_set_source(TFT_EC11_FONT_STYLE_REGULAR, &src) == ESP_OK);
 done:
-  (void)reg;
+  (void)font;
   //-- The face lifetime borrows this buffer; keep it allocated for the whole
   //-- process (the public contract requires the memory source to stay valid
   //-- until the face is closed).
@@ -278,10 +278,10 @@ static int dump_sizes(int height_px, const char* assets_dir)
   canvas_clear();
   if (draw_one(line, height_px, TFT_EC11_FONT_STYLE_REGULAR, 0, 0) != ESP_OK)
   {
-    printf("draw failed for %d px regular\n", height_px);
+    printf("draw failed for %d px bold\n", height_px);
     return 1;
   }
-  printf("--- %d px regular : \"%s\"\n", height_px, line);
+  printf("--- %d px bold : \"%s\"\n", height_px, line);
   for (int y = 0; y < height_px; y++)
   {
     putchar('|');
